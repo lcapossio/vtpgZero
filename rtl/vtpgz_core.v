@@ -1890,10 +1890,11 @@ module vtpgz_core #(
                 // ((X-off)*step>>16) & (IMAGE_W-1).
                 assign axc[il+1] = in_q[il]  ? (axc[il] + IMG_X_STEP[ACC_X_W-1:0]) : axc[il];
                 assign axn[il+1] = in_nx[il] ? (axn[il] + IMG_X_STEP[ACC_X_W-1:0]) : axn[il];
+                // No reset: the BRAM's own address register has none, and
+                // the lane shows the image only while in_q (reset) is set.
                 reg [IMG_ADDR_W-1:0] addr_q;
                 always @(posedge aclk) begin
-                    if (!aresetn)  addr_q <= {IMG_ADDR_W{1'b0}};
-                    else if (upd)  addr_q <= {src_y_nx, axn[il][ACC_X_W-1 -: IMG_LOG2W]};
+                    if (upd) addr_q <= {src_y_nx, axn[il][ACC_X_W-1 -: IMG_LOG2W]};
                 end
                 (* ram_style = "block" *)
                 reg [23:0] mem_l [0:IMG_DEPTH-1];
