@@ -1846,14 +1846,27 @@ module vtpgz_core #(
                 iy_first <= (img_y_off == 16'h0);
             end
 
+            // The beat's end-of-line flag, kept here a beat ahead (equal to
+            // last_x) so the width compare stays out of the lookahead:
+            // the next beat is last if the line is one beat wide (it starts
+            // a line) or if x is two beats from the end (it does not).
+            reg  [15:0] w_last2;                // img_width_eff - 2*NPPC
+            reg         w_one;                  // img_width_eff == NPPC
+            reg         lx_q;                   // the current beat is last
+            always @(posedge aclk) begin
+                w_last2 <= img_width_eff - {NPPC[14:0], 1'b0};
+                w_one   <= (img_width_eff == NPPC[15:0]);
+            end
+
             // the next beat
-            wire nx_zero = !active || last_x;          // it starts a line
+            wire nx_zero = !active || lx_q;            // it starts a line
+            wire lx_nx   = nx_zero ? w_one : (x == w_last2);
             wire in_y_nx = !active ? iy_first
-                         : last_x  ? ((y_s >= y_lo1) && (y_s < y_hi1))
+                         : lx_q    ? ((y_s >= y_lo1) && (y_s < y_hi1))
                          : iy_q;
             /* verilator lint_off UNUSEDSIGNAL */   // the fraction bits
             wire [ACC_Y_W-1:0] acc_y_nx = !active ? {ACC_Y_W{1'b0}}
-                                        : (last_x && iy_q) ? acc_y + IMG_Y_STEP[ACC_Y_W-1:0]
+                                        : (lx_q && iy_q) ? acc_y + IMG_Y_STEP[ACC_Y_W-1:0]
                                         : acc_y;
             /* verilator lint_on UNUSEDSIGNAL */
             wire [IMG_LOG2H-1:0] src_y_nx = acc_y_nx[ACC_Y_W-1 -: IMG_LOG2H];
@@ -1915,10 +1928,12 @@ module vtpgz_core #(
                     acc_x <= {ACC_X_W{1'b0}};
                     in_q  <= {NPPC{1'b0}};
                     iy_q  <= 1'b0;
+                    lx_q  <= 1'b0;
                 end else if (upd) begin
                     acc_x <= axn[0];
                     in_q  <= in_nx;
                     iy_q  <= in_y_nx;
+                    lx_q  <= lx_nx;
                 end
             end
             assign image_r = image_r_bus[11:0];
