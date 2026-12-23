@@ -348,15 +348,27 @@ module vtpgz_core #(
     localparam [15:0] WIDTH_ALIGN_MASK = 16'hFFFF - (NPPC - 1);
     reg [15:0] img_width_eff;
     reg [15:0] img_height_eff;
+    // Line and frame end positions (img_*_eff less one beat / one line),
+    // registered with the clamps so the last_x/last_y compares that steer
+    // every pattern accumulator do not carry a subtractor.
+    reg [15:0] x_last_pos;
+    reg [15:0] y_last_pos;
     always @(posedge aclk) begin
         if (!aresetn) begin
             img_width_eff  <= NPPC[15:0];
             img_height_eff <= 16'h1;
+            x_last_pos     <= 16'h0;
+            y_last_pos     <= 16'h0;
         end else begin
             img_width_eff  <= ((cfg_img_width & WIDTH_ALIGN_MASK) == 16'h0)
                                   ? NPPC[15:0]
                                   : (cfg_img_width & WIDTH_ALIGN_MASK);
             img_height_eff <= (cfg_img_height == 16'h0) ? 16'h1 : cfg_img_height;
+            x_last_pos     <= ((cfg_img_width & WIDTH_ALIGN_MASK) == 16'h0)
+                                  ? 16'h0
+                                  : ((cfg_img_width & WIDTH_ALIGN_MASK) - NPPC[15:0]);
+            y_last_pos     <= (cfg_img_height == 16'h0) ? 16'h0
+                                                        : (cfg_img_height - 16'd1);
         end
     end
     // Wrap threshold for the internal-sync divider, pre-computed and
@@ -460,8 +472,8 @@ module vtpgz_core #(
     // At NPPC pixels/beat the base counter x holds lane 0's coordinate and
     // advances by NPPC; the final beat of a line starts NPPC pixels before
     // the width (width is a multiple of NPPC). At NPPC==1 this is (x==W-1).
-    wire        last_x = (x == img_width_eff  - NPPC[15:0]);
-    wire        last_y = (y == img_height_eff - 16'd1);
+    wire        last_x = (x == x_last_pos);
+    wire        last_y = (y == y_last_pos);
     wire        end_of_frame = last_x & last_y;
 
     // Frame init pulse: high for the single cycle when the FIRST frame
