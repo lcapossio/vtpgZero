@@ -1821,45 +1821,103 @@ module vtpgz_core #(
             assign image_g_bus = image_g;
             assign image_b_bus = image_b;
         end else begin : g_img_ppcN
-            // ---- NPPC>1: N replicated memories, combinational read ----
+            // ---- NPPC>1: N replicated memories, registered addresses ----
             // Each lane reads its own copy at column (x+lane), so the image
             // is shift-free and matches the reference model exactly (the
             // NPPC==1 registered read's 1-px shift does not apply). Cost is
             // N image copies -- keep IMAGE_W/H modest for high PPC.
-            reg [ACC_X_W-1:0] acc_x;   // base = lane 0 acc at pixel x
-            wire [ACC_X_W-1:0] axc [0:NPPC] /* verilator split_var */;
+            //
+            // The lanes' window flags and addresses are worked out a beat
+            // ahead, for the position the source steps to next (x/y as the
+            // counter above moves them; (0,0) while idle), and registered,
+            // so a beat's cycle holds only the memory read and the pattern
+            // mux. The window compares use thresholds registered from the
+            // offsets (cfg_img_* is set before the frame starts).
+            localparam signed [16:0] OUT_W_S = IMAGE_OUT_W[16:0];
+            localparam signed [16:0] OUT_H_S = IMAGE_OUT_H[16:0];
+            wire signed [16:0] x_s = {1'b0, x};
+            wire signed [16:0] y_s = {1'b0, y};
+            reg  signed [16:0] y_lo1, y_hi1;   // y+1 in the window: y_lo1 <= y < y_hi1
+            reg                iy_first;       // row 0 in the window
+            reg                iy_q;           // the current beat's row in the window
+            always @(posedge aclk) begin
+                y_lo1    <= $signed({1'b0, img_y_off}) - 17'sd1;
+                y_hi1    <= $signed({1'b0, img_y_off}) + OUT_H_S - 17'sd1;
+                iy_first <= (img_y_off == 16'h0);
+            end
+
+            // the next beat
+            wire nx_zero = !active || last_x;          // it starts a line
+            wire in_y_nx = !active ? iy_first
+                         : last_x  ? ((y_s >= y_lo1) && (y_s < y_hi1))
+                         : iy_q;
+            /* verilator lint_off UNUSEDSIGNAL */   // the fraction bits
+            wire [ACC_Y_W-1:0] acc_y_nx = !active ? {ACC_Y_W{1'b0}}
+                                        : (last_x && iy_q) ? acc_y + IMG_Y_STEP[ACC_Y_W-1:0]
+                                        : acc_y;
+            /* verilator lint_on UNUSEDSIGNAL */
+            wire [IMG_LOG2H-1:0] src_y_nx = acc_y_nx[ACC_Y_W-1 -: IMG_LOG2H];
+
+            reg [ACC_X_W-1:0]  acc_x;   // lane 0's accumulator at the current beat
+            reg [NPPC-1:0]     in_q;    // the lanes' window flags, current beat
+            wire [NPPC-1:0]    in_nx;
+            wire [ACC_X_W-1:0] axc [0:NPPC] /* verilator split_var */;   // current beat
+            wire [ACC_X_W-1:0] axn [0:NPPC] /* verilator split_var */;   // next beat
             assign axc[0] = acc_x;
+            assign axn[0] = nx_zero ? {ACC_X_W{1'b0}} : axc[NPPC];
+            wire upd = !active || source_advance;
+
             genvar il;
             for (il = 0; il < NPPC; il = il + 1) begin : g_img_lane
-                wire [15:0] xl = x + il[15:0];
-                wire in_img_l = in_image_y &&
-                                (xl >= img_x_off) && (xl < img_x_off + IMAGE_OUT_W);
+                // the next beat's column x+NPPC+il against the window,
+                // as thresholds on x; at a line start the column is il
+                localparam integer       AH    = NPPC + il;   // next beat's column - x
+                localparam integer       LI    = il;
+                localparam signed [16:0] AHEAD = AH[16:0];
+                localparam signed [16:0] LANE  = LI[16:0];
+                reg signed [16:0] x_lo, x_hi;
+                reg               x_first;
+                always @(posedge aclk) begin
+                    x_lo    <= $signed({1'b0, img_x_off}) - AHEAD;
+                    x_hi    <= $signed({1'b0, img_x_off}) + OUT_W_S - AHEAD;
+                    x_first <= (LANE >= $signed({1'b0, img_x_off})) &&
+                               (LANE <  $signed({1'b0, img_x_off}) + OUT_W_S);
+                end
+                assign in_nx[il] = in_y_nx &&
+                                   (nx_zero ? x_first : ((x_s >= x_lo) && (x_s < x_hi)));
                 // Advance the accumulator only across in-window columns, so
-                // lane gl sees acc = (col - off)*step, i.e. src = model's
+                // lane il sees acc = (col - off)*step, i.e. src = model's
                 // ((X-off)*step>>16) & (IMAGE_W-1).
-                assign axc[il+1] = in_img_l ? (axc[il] + IMG_X_STEP[ACC_X_W-1:0])
-                                            : axc[il];
-                wire [IMG_LOG2W-1:0] sx_l = axc[il][ACC_X_W-1 -: IMG_LOG2W];
-                wire [IMG_ADDR_W-1:0] addr_l = {src_y, sx_l};
+                assign axc[il+1] = in_q[il]  ? (axc[il] + IMG_X_STEP[ACC_X_W-1:0]) : axc[il];
+                assign axn[il+1] = in_nx[il] ? (axn[il] + IMG_X_STEP[ACC_X_W-1:0]) : axn[il];
+                reg [IMG_ADDR_W-1:0] addr_q;
+                always @(posedge aclk) begin
+                    if (!aresetn)  addr_q <= {IMG_ADDR_W{1'b0}};
+                    else if (upd)  addr_q <= {src_y_nx, axn[il][ACC_X_W-1 -: IMG_LOG2W]};
+                end
                 (* ram_style = "block" *)
                 reg [23:0] mem_l [0:IMG_DEPTH-1];
                 initial begin
                     $readmemh(IMAGE_HEX_FILE, mem_l);
                 end
                 reg [23:0] word_l;
-                always @* word_l = mem_l[addr_l];
+                always @* word_l = mem_l[addr_q];
                 wire [7:0] r8 = word_l[23:16];
                 wire [7:0] g8 = word_l[15:8];
                 wire [7:0] b8 = word_l[7:0];
-                assign image_r_bus[12*il +: 12] = in_img_l ? img_expand(r8) : BLACK_C0;
-                assign image_g_bus[12*il +: 12] = in_img_l ? img_expand(g8) : BLACK_C12;
-                assign image_b_bus[12*il +: 12] = in_img_l ? img_expand(b8) : BLACK_C12;
+                assign image_r_bus[12*il +: 12] = in_q[il] ? img_expand(r8) : BLACK_C0;
+                assign image_g_bus[12*il +: 12] = in_q[il] ? img_expand(g8) : BLACK_C12;
+                assign image_b_bus[12*il +: 12] = in_q[il] ? img_expand(b8) : BLACK_C12;
             end
             always @(posedge aclk) begin
-                if (!aresetn || frame_init) acc_x <= {ACC_X_W{1'b0}};
-                else if (source_advance) begin
-                    if (last_x) acc_x <= {ACC_X_W{1'b0}};
-                    else        acc_x <= axc[NPPC];
+                if (!aresetn) begin
+                    acc_x <= {ACC_X_W{1'b0}};
+                    in_q  <= {NPPC{1'b0}};
+                    iy_q  <= 1'b0;
+                end else if (upd) begin
+                    acc_x <= axn[0];
+                    in_q  <= in_nx;
+                    iy_q  <= in_y_nx;
                 end
             end
             assign image_r = image_r_bus[11:0];
