@@ -1882,22 +1882,37 @@ module vtpgz_core #(
 
             genvar il;
             for (il = 0; il < NPPC; il = il + 1) begin : g_img_lane
-                // the next beat's column x+NPPC+il against the window,
-                // as thresholds on x; at a line start the column is il
+                // The next beat's column x+NPPC+il against the window. x
+                // steps a beat at a time, so the lane enters the window at
+                // one x and leaves at another: the first beat-aligned x
+                // whose next column reaches off (x_in) and off+W (x_out),
+                // negative (never matched) when that is before the line.
+                // Equality matches keep the carry chains off the path. At a
+                // line start the column is il.
                 localparam integer       AH    = NPPC + il;   // next beat's column - x
                 localparam integer       LI    = il;
+                localparam integer       AL    = NPPC - 1;
                 localparam signed [16:0] AHEAD = AH[16:0];
                 localparam signed [16:0] LANE  = LI[16:0];
-                reg signed [16:0] x_lo, x_hi;
+                localparam signed [16:0] ALN   = AL[16:0];    // round up to a beat
+                reg signed [16:0] x_in, x_out;
                 reg               x_first;
+                reg               ix_q;                       // in the window's columns
                 always @(posedge aclk) begin
-                    x_lo    <= $signed({1'b0, img_x_off}) - AHEAD;
-                    x_hi    <= $signed({1'b0, img_x_off}) + OUT_W_S - AHEAD;
+                    x_in    <= ($signed({1'b0, img_x_off}) - AHEAD + ALN) & ~ALN;
+                    x_out   <= ($signed({1'b0, img_x_off}) + OUT_W_S - AHEAD + ALN) & ~ALN;
                     x_first <= (LANE >= $signed({1'b0, img_x_off})) &&
                                (LANE <  $signed({1'b0, img_x_off}) + OUT_W_S);
                 end
-                assign in_nx[il] = in_y_nx &&
-                                   (nx_zero ? x_first : ((x_s >= x_lo) && (x_s < x_hi)));
+                wire ix_nx = nx_zero         ? x_first
+                           : (x_s == x_out)  ? 1'b0
+                           : (x_s == x_in)   ? 1'b1
+                           :                   ix_q;
+                always @(posedge aclk) begin
+                    if (!aresetn)  ix_q <= 1'b0;
+                    else if (upd)  ix_q <= ix_nx;
+                end
+                assign in_nx[il] = in_y_nx && ix_nx;
                 // Advance the accumulator only across in-window columns, so
                 // lane il sees acc = (col - off)*step, i.e. src = model's
                 // ((X-off)*step>>16) & (IMAGE_W-1).
