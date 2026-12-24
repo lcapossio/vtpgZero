@@ -1900,22 +1900,38 @@ module vtpgz_core #(
                 localparam signed [16:0] AHEAD = AH[16:0];
                 localparam signed [16:0] LANE  = LI[16:0];
                 localparam signed [16:0] ALN   = AL[16:0];    // round up to a beat
-                reg signed [16:0] x_in, x_out;
-                reg               x_first;
+                // The matches against the current x are kept as flags,
+                // worked out a beat ahead (x then steps by NPPC, or starts
+                // a line at 0), so only a LUT is ahead of the accumulator.
+                localparam signed [16:0] STEP  = NPPC[16:0];
+                reg signed [16:0] x_in, x_out, x_in_m, x_out_m;
+                reg               x_first, in_0, out_0;
                 reg               ix_q;                       // in the window's columns
+                reg               at_in_q, at_out_q;          // x == x_in, x == x_out
                 always @(posedge aclk) begin
                     x_in    <= ($signed({1'b0, img_x_off}) - AHEAD + ALN) & ~ALN;
                     x_out   <= ($signed({1'b0, img_x_off}) + OUT_W_S - AHEAD + ALN) & ~ALN;
+                    x_in_m  <= x_in - STEP;
+                    x_out_m <= x_out - STEP;
+                    in_0    <= (x_in == 17'sd0);
+                    out_0   <= (x_out == 17'sd0);
                     x_first <= (LANE >= $signed({1'b0, img_x_off})) &&
                                (LANE <  $signed({1'b0, img_x_off}) + OUT_W_S);
                 end
-                wire ix_nx = nx_zero         ? x_first
-                           : (x_s == x_out)  ? 1'b0
-                           : (x_s == x_in)   ? 1'b1
-                           :                   ix_q;
+                wire ix_nx = nx_zero  ? x_first
+                           : at_out_q ? 1'b0
+                           : at_in_q  ? 1'b1
+                           :            ix_q;
                 always @(posedge aclk) begin
-                    if (!aresetn)  ix_q <= 1'b0;
-                    else if (upd)  ix_q <= ix_nx;
+                    if (!aresetn) begin
+                        ix_q     <= 1'b0;
+                        at_in_q  <= 1'b0;
+                        at_out_q <= 1'b0;
+                    end else if (upd) begin
+                        ix_q     <= ix_nx;
+                        at_in_q  <= nx_zero ? in_0  : (x_s == x_in_m);
+                        at_out_q <= nx_zero ? out_0 : (x_s == x_out_m);
+                    end
                 end
                 assign in_nx[il] = in_y_nx && ix_nx;
                 // Advance the accumulator only across in-window columns, so
