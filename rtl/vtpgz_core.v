@@ -1837,7 +1837,7 @@ module vtpgz_core #(
             localparam signed [16:0] OUT_H_S = IMAGE_OUT_H[16:0];
             wire signed [16:0] x_s = {1'b0, x};
             wire signed [16:0] y_s = {1'b0, y};
-            reg  signed [16:0] y_lo1, y_hi1;   // y+1 in the window: y_lo1 <= y < y_hi1
+            reg  signed [16:0] y_lo1, y_hi1;   // the lines before the window's first row and after its last
             reg                iy_first;       // row 0 in the window
             reg                iy_q;           // the current beat's row in the window
             always @(posedge aclk) begin
@@ -1861,9 +1861,14 @@ module vtpgz_core #(
             // the next beat
             wire nx_zero = !active || lx_q;            // it starts a line
             wire lx_nx   = nx_zero ? w_one : (x == w_last2);
-            wire in_y_nx = !active ? iy_first
-                         : lx_q    ? ((y_s >= y_lo1) && (y_s < y_hi1))
-                         : iy_q;
+            // y steps a line at a time from the frame's first, so the rows
+            // enter the window at one y and leave at another; equality
+            // matches keep the carry chains off the path (leaving first).
+            wire in_y_nx = !active          ? iy_first
+                         : !lx_q            ? iy_q
+                         : (y_s == y_hi1)   ? 1'b0
+                         : (y_s == y_lo1)   ? 1'b1
+                         :                    iy_q;
             /* verilator lint_off UNUSEDSIGNAL */   // the fraction bits
             wire [ACC_Y_W-1:0] acc_y_nx = !active ? {ACC_Y_W{1'b0}}
                                         : (lx_q && iy_q) ? acc_y + IMG_Y_STEP[ACC_Y_W-1:0]
