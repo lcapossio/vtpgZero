@@ -2317,9 +2317,20 @@ module vtpgz_core #(
     // verilator coverage_on
     wire [NPPC-1:0] box_on_border_bus;        // per-lane border-ring membership
     generate if (EN_MOVING_BOX) begin : g_box_border
+        // The border width clamped to the box, registered: it follows the
+        // configuration only, and its compare and select would otherwise
+        // sit in front of the edge adders below.
         wire [15:0] bw_raw = {8'h0, cfg_box_border_width};
-        wire [15:0] bw_x = (bw_raw > box_width_eff)  ? box_width_eff  : bw_raw;
-        wire [15:0] bw_y = (bw_raw > box_height_eff) ? box_height_eff : bw_raw;
+        reg  [15:0] bw_x, bw_y;
+        always @(posedge aclk) begin
+            if (!aresetn) begin
+                bw_x <= 16'h0;
+                bw_y <= 16'h0;
+            end else begin
+                bw_x <= (bw_raw > box_width_eff)  ? box_width_eff  : bw_raw;
+                bw_y <= (bw_raw > box_height_eff) ? box_height_eff : bw_raw;
+            end
+        end
         // Right/bottom edge tests are written as `x + bw_x >= box_x + W`
         // rather than `x >= box_x + W - bw_x` so the two adders run in
         // parallel on independent operands.  The chained form let Vivado
