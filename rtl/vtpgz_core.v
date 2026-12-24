@@ -1920,9 +1920,12 @@ module vtpgz_core #(
                 assign in_nx[il] = in_y_nx && ix_nx;
                 // Advance the accumulator only across in-window columns, so
                 // lane il sees acc = (col - off)*step, i.e. src = model's
-                // ((X-off)*step>>16) & (IMAGE_W-1).
-                assign axc[il+1] = in_q[il]  ? (axc[il] + IMG_X_STEP[ACC_X_W-1:0]) : axc[il];
-                assign axn[il+1] = in_nx[il] ? (axn[il] + IMG_X_STEP[ACC_X_W-1:0]) : axn[il];
+                // ((X-off)*step>>16) & (IMAGE_W-1). The column window alone
+                // gates it, keeping the row compare off the address path:
+                // it starts again each line, and outside the window's rows
+                // the lane is black whatever it reads.
+                assign axc[il+1] = ix_q  ? (axc[il] + IMG_X_STEP[ACC_X_W-1:0]) : axc[il];
+                assign axn[il+1] = ix_nx ? (axn[il] + IMG_X_STEP[ACC_X_W-1:0]) : axn[il];
                 // No reset: the BRAM's own address register has none, and
                 // the lane shows the image only while in_q (reset) is set.
                 reg [IMG_ADDR_W-1:0] addr_q;
