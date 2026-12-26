@@ -98,19 +98,23 @@ pixels per beat. Reproducible on its own with `python synth/run_matrix.py ppc`.
 
 | Config | LUT | FF | beat width | vs `ppc1` |
 |---|---:|---:|---:|---|
-| `ppc1_full_rgb_8b` | 1401 | 1268 |  24b | — |
-| `ppc2_full_rgb_8b` | 1665 | 1499 |  48b | +19% LUT / +18% FF |
-| `ppc4_full_rgb_8b` | 2450 | 1833 |  96b | +75% LUT / +45% FF |
-| `ppc8_full_rgb_8b` | 3902 | 2521 | 192b | +179% LUT / +99% FF |
+| `ppc1_full_rgb_8b` | 1438 | 1364 |  24b | — |
+| `ppc2_full_rgb_8b` | 1973 | 1593 |  48b | +37% LUT / +17% FF |
+| `ppc4_full_rgb_8b` | 2623 | 1926 |  96b | +82% LUT / +41% FF |
+| `ppc8_full_rgb_8b` | 4503 | 2610 | 192b | +213% LUT / +91% FF |
 
-8× the per-clock pixel throughput costs about 2.8× the LUTs. The pattern
+8× the per-clock pixel throughput costs about 3.1× the LUTs. The pattern
 generators, colour-bar compares and packers replicate per lane; the shared
 timing FSM, moving-box position arithmetic and config registers do not.
 At PPC>1 the per-lane multiples of the bar width, checker size, grid spacing
 and gradient step are registered rather than computed each beat, and so
 is each wrap-counter's per-beat step (m × size − PPC), so that the counter
 chains close 100 MHz at up to 8 pixels per clock; that is most of the FF
-growth.
+growth. Since 0.8.1 the colour-bar, checker and grid counters also form
+their next count for every possible wrap count in parallel (PPC+1 adders
+each) and select one, which takes the add out of their feedback loop; that
+is about 520 of the LUTs at PPC=8 and about 90 at PPC=4 (0.8.0 measured
+1428 / 1845 / 2533 / 3979 LUT for PPC 1 / 2 / 4 / 8 in the same run).
 
 Versions of this table before September 2026 reported +56% LUT at PPC=8.
 Those numbers came from RTL where several lanes drove the same pipeline
@@ -132,15 +136,19 @@ Out-of-context place and route of `vtpgz_axilite_top`, all patterns, RGB
 
 | Part | WNS at 4.0 ns | fmax |
 |---|---:|---:|
-| `xczu7ev-ffvc1156-2-e` (ZU7EV, -2) | +0.478 ns | ~284 MHz |
-| `xck26-sfvc784-2LV-c` (KV260 SOM, -2LV at 0.72 V) | −0.006 ns | ~249.6 MHz |
+| `xczu7ev-ffvc1156-2-e` (ZU7EV, -2) | +0.754 ns | ~308 MHz |
+| `xck26-sfvc784-2LV-c` (KV260 SOM, -2LV at 0.72 V) | +0.368 ns | ~275 MHz |
 
-The ZU7EV meets 8Kp60 with margin. The KV260's low-voltage part sits right
-on the 249.1 MHz line at default strategies. In the full KV260 bench design,
-`Performance_ExplorePostRoutePhysOpt` closes 250 MHz at +0.109 ns, and the
-board runs 8Kp60 on every pattern. The limiting path on both is the colour-bar
-wrap counter's feedback loop (`bar_left`: clamp, threshold compare, wrap
-count, step select, add), with the checker's `chk_left` 20 ps behind it.
+Both meet 8Kp60 with margin at default strategies. Before 0.8.1 the
+limiting path on both was the colour-bar wrap counter's feedback loop
+(`bar_left`: clamp, threshold compare, wrap count, step select, add), and
+the KV260 measured −0.006 ns when this table was first made (+0.227 ns
+when 0.8.0 was rerun beside 0.8.1). 0.8.1 forms the counter's next value
+for every wrap count in parallel, so the add leaves the loop; the worst
+path is now from `bar_left` through a lane's bar select into the pattern
+register. The full KV260 bench design was built on 0.8.0 with
+`Performance_ExplorePostRoutePhysOpt`, which closed 250 MHz at +0.109 ns,
+and the board runs 8Kp60 on every pattern.
 See [hw/kv260/README.md](../hw/kv260/README.md#8k-throughput-bench) for
 the in-system build and the hardware measurement. Reproduce with:
 

@@ -8,7 +8,12 @@
 `define VTPGZ_DEFS_VH
 
 // IP version
-//   0.8.0 = current: BREAKING -- HG_STEP/VG_STEP are Q12.16 (were Q8.8),
+//   0.8.1 = current: timing only, output unchanged -- IMAGE at PPC>1
+//           registers each lane's address (block RAM), window flags and
+//           end-of-line flag a beat ahead; the line/frame end positions
+//           and the box border width are registered; the colour-bar,
+//           checker and grid counters add their step before the select.
+//   0.8.0: BREAKING -- HG_STEP/VG_STEP are Q12.16 (were Q8.8),
 //           so gradients and RAMP sweep the full 12-bit range at 8K. The
 //           per-line pattern state (VGRAD, checker/grid rows) now resets
 //           on the frame's last beat instead of pix_sof. See the README
@@ -37,7 +42,7 @@
 //           4 Bayer tiles, CORE_ID at 0x00, vtpgz_core split
 `define VTPGZ_VERSION_MAJOR  8'd0
 `define VTPGZ_VERSION_MINOR  8'd8
-`define VTPGZ_VERSION_PATCH 16'd0
+`define VTPGZ_VERSION_PATCH 16'd1
 
 // Register byte offsets (AXI4-Lite, 32-bit data)
 // 0x00 is a fixed core-identifier ASCII tag "VTPG" (in little-endian
