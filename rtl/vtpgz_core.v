@@ -746,10 +746,11 @@ module vtpgz_core #(
     // NPPC>1. Their thresholds count+m*size are only ever compared against
     // values <= NPPC, so they are formed from the counter and the multiple
     // each clamped to 16 (clamp16): a 5-bit add instead of a 20-bit one in
-    // front of the compares. The counter update count + m*size - NPPC uses
-    // the registered value m*size - NPPC, one add after the select. Both
-    // sit inside the counter's own feedback loop, which is what limits
-    // NPPC==8.
+    // front of the compares. The counter update count + m*size - NPPC adds
+    // the registered value m*size - NPPC to the counter for every m in
+    // parallel, and the wrap count selects one, so no add follows the
+    // select. Both sit inside the counter's own feedback loop, which is
+    // what limits multi-pixel builds.
 
     generate if (EN_COLORBAR) begin : g_colorbar
         // Down-counter + parallel-threshold recurrence. bar_left is the count
@@ -780,11 +781,11 @@ module vtpgz_core #(
         // Thresholds: one adder each from the registered state.
         wire [19:0] thr [0:NPPC-1] /* verilator split_var */;
         wire [3:0]  wsel;
-        // NPPC>1: clamped thresholds and the registered per-beat step
+        // NPPC>1: clamped thresholds and the next count for each wrap count
         // (see clamp16 / mul_small). NPPC==1 keeps the full-width form.
         // coverage_off: constant 0 at NPPC==1, the coverage build.
         // verilator coverage_off
-        wire [15:0] cb_step;
+        wire [15:0] cb_next;
         // verilator coverage_on
         if (NPPC > 1) begin : g_cb_fast
             wire [5:0] st_sat = clamp16({4'h0, bar_left});
@@ -794,20 +795,24 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(bar_width_eff, fm));
                 assign thr[fm] = {14'h0, st_sat + mw};
             end
-            wire [16*(NPPC+1)-1:0] adj_flat;
+            // bar_left + m*width - NPPC for every wrap count m, each one
+            // adder from the state register, so the wrap count only selects
+            // the next count: the add is not in series with the thresholds,
+            // the wrap count and the select.
+            wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(bar_width_eff, fm) - NPPC[15:0];
-                assign adj_flat[16*fm +: 16] = adj;
+                assign nxt_flat[16*fm +: 16] = bar_left + adj;
             end
-            assign cb_step = adj_flat[16*wsel +: 16];
+            assign cb_next = nxt_flat[16*wsel +: 16];
         end else begin : g_cb_full
             genvar cbt;
             for (cbt = 0; cbt < NPPC; cbt = cbt + 1) begin : g_cb_thr
                 assign thr[cbt] = {4'h0, bar_left} + wmul[cbt];
             end
-            assign cb_step = 16'h0;   // unused at NPPC==1
+            assign cb_next = 16'h0;   // unused at NPPC==1
         end
 
         // Beat-level wrap count: thresholds <= NPPC (NPPC <= 8, 4 bits).
@@ -875,7 +880,7 @@ module vtpgz_core #(
                     bar_left <= bar_width_eff;
                     bar_idx  <= 3'h0;
                 end else begin
-                    bar_left <= (NPPC > 1) ? bar_left + cb_step
+                    bar_left <= (NPPC > 1) ? cb_next
                                            : bar_left + wrap_add[15:0] - NPPC[15:0];
                     bar_idx  <= bar_idx + wraps[2:0];
                 end
@@ -1340,11 +1345,11 @@ module vtpgz_core #(
         end
         wire [19:0] cthr [0:NPPC-1] /* verilator split_var */;
         wire [3:0]  csel;
-        // NPPC>1: clamped thresholds and the registered per-beat step
+        // NPPC>1: clamped thresholds and the next count for each wrap count
         // (see clamp16 / mul_small). NPPC==1 keeps the full-width form.
         // coverage_off: constant 0 at NPPC==1, the coverage build.
         // verilator coverage_off
-        wire [15:0] chk_step;
+        wire [15:0] chk_next;
         // verilator coverage_on
         if (NPPC > 1) begin : g_chk_fast
             wire [5:0] st_sat = clamp16({4'h0, chk_left});
@@ -1354,20 +1359,22 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(chk_size_eff, fm));
                 assign cthr[fm] = {14'h0, st_sat + mw};
             end
-            wire [16*(NPPC+1)-1:0] adj_flat;
+            // chk_left + m*size - NPPC for every wrap count m, selected by
+            // the wrap count (see g_colorbar).
+            wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(chk_size_eff, fm) - NPPC[15:0];
-                assign adj_flat[16*fm +: 16] = adj;
+                assign nxt_flat[16*fm +: 16] = chk_left + adj;
             end
-            assign chk_step = adj_flat[16*csel +: 16];
+            assign chk_next = nxt_flat[16*csel +: 16];
         end else begin : g_chk_full
             genvar kt;
             for (kt = 0; kt < NPPC; kt = kt + 1) begin : g_chk_thr
                 assign cthr[kt] = {4'h0, chk_left} + cwmul[kt];
             end
-            assign chk_step = 16'h0;  // unused at NPPC==1
+            assign chk_next = 16'h0;  // unused at NPPC==1
         end
         wire [NPPC-1:0] cwr_hit;
         genvar kw;
@@ -1422,7 +1429,7 @@ module vtpgz_core #(
                     chk_left  <= chk_size_eff;
                     chk_sel_x <= 1'b0;
                 end else begin
-                    chk_left  <= (NPPC > 1) ? chk_left + chk_step
+                    chk_left  <= (NPPC > 1) ? chk_next
                                             : chk_left + cwrap_add[15:0] - NPPC[15:0];
                     chk_sel_x <= chk_sel_x ^ (^cwr_hit);
                 end
@@ -1580,11 +1587,11 @@ module vtpgz_core #(
         end
         wire [19:0] gthr [0:NPPC-1] /* verilator split_var */;
         wire [3:0]  gsel;
-        // NPPC>1: clamped thresholds and the registered per-beat step
+        // NPPC>1: clamped thresholds and the next count for each wrap count
         // (see clamp16 / mul_small). NPPC==1 keeps the full-width form.
         // coverage_off: constant 0 at NPPC==1, the coverage build.
         // verilator coverage_off
-        wire [15:0] grid_step;
+        wire [15:0] grid_next;
         // verilator coverage_on
         if (NPPC > 1) begin : g_grid_fast
             wire [5:0] st_sat = clamp16({4'h0, g_nc});
@@ -1594,20 +1601,22 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(grid_eff, fm));
                 assign gthr[fm] = {14'h0, st_sat + mw};
             end
-            wire [16*(NPPC+1)-1:0] adj_flat;
+            // g_nc + m*spacing - NPPC for every wrap count m, selected by
+            // the wrap count (see g_colorbar).
+            wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(grid_eff, fm) - NPPC[15:0];
-                assign adj_flat[16*fm +: 16] = adj;
+                assign nxt_flat[16*fm +: 16] = g_nc + adj;
             end
-            assign grid_step = adj_flat[16*gsel +: 16];
+            assign grid_next = nxt_flat[16*gsel +: 16];
         end else begin : g_grid_full
             genvar gt;
             for (gt = 0; gt < NPPC; gt = gt + 1) begin : g_grid_thr
                 assign gthr[gt] = {4'h0, g_nc} + gwmul[gt];
             end
-            assign grid_step = 16'h0; // unused at NPPC==1
+            assign grid_next = 16'h0; // unused at NPPC==1
         end
         // Columns consumed this beat: thresholds < NPPC.
         wire [NPPC-1:0] gwr_hit;
@@ -1651,7 +1660,7 @@ module vtpgz_core #(
                 gy_cnt <= 16'h0;
             end else if (source_advance) begin
                 if (last_x) g_nc <= 16'h0;
-                else        g_nc <= (NPPC > 1) ? g_nc + grid_step
+                else        g_nc <= (NPPC > 1) ? grid_next
                                                : g_nc + gwrap_add[15:0] - NPPC[15:0];
 
                 if (end_of_frame)                             gy_cnt <= 16'h0;
