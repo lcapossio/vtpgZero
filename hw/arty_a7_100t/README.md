@@ -230,7 +230,7 @@ each build was constrained at.
 |---|---|---:|---|
 | RGB-8b, 4 pixels/clock (default) | 100 MHz | +0.923 ns | 9/9 |
 | RGB-8b, 2 pixels/clock | 100 MHz | +1.364 ns | 9/9 |
-| RGB-8b, 8 pixels/clock | 100 MHz | +0.218 ns | 9/9 |
+| RGB-8b, 8 pixels/clock | 100 MHz | +0.231 ns | 9/9 |
 | YUV-10b BT.709 limited, 4 pixels/clock | 100 MHz | +1.136 ns | 9/9 |
 | RGB-8b, 4 pixels/clock, `VTPGZ_EN_SMPTE=1` | 100 MHz | +0.967 ns | 9/9, SMPTE chart included |
 | YUV-10b BT.709 limited, 4 pixels/clock, `VTPGZ_EN_SMPTE=1` | 100 MHz | +0.654 ns | 9/9, SMPTE chart included |
@@ -242,14 +242,14 @@ into the chart's segment counter; in the YUV build it is the 8-bar colorbar's
 bar-index logic. The chart's per-lane colour logic is registered, so it is on
 neither.
 
-The default and 8 pixels/clock rows were rebuilt on 0.8.1, where the
-wrap counters select a precomputed next count instead of adding after the
-select; the other rows predate 0.8.0. The default build is 3852 LUT /
-3603 FF, the 8 pixels/clock one 5553 LUT / 4385 FF. The wrap counters are
-no longer the worst path: in the default build it is the reset into the
-register file, and at 8 pixels/clock it is the grid spacing register into
-its registered per-lane multiples, a path that only matters on the clock
-after a register write. The slack moves by up to about 0.6 ns between
+The default and 8 pixels/clock rows were rebuilt on 0.8.1, where at 4
+pixels/clock the wrap counters select a precomputed next count instead of
+adding after the select; the other rows predate 0.8.0. The default build
+is 3852 LUT / 3603 FF, the 8 pixels/clock one 5221 LUT / 4386 FF. The wrap
+counters are not the worst path: in the default build it is the reset
+into the register file, and at 8 pixels/clock it is the checker size
+register into its registered per-lane multiples, a path that only matters
+on the clock after a register write. The slack moves by up to about 0.6 ns between
 builds with unrelated logic changes.
 
 ## File layout

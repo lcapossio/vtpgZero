@@ -177,9 +177,11 @@ left alone. The default is the author's board: set `$KV260_JTAG_SERIAL` to
 yours (xsdb's `targets -target-properties` lists each target's
 `jtag_cable_serial`).
 
-Measured on a KV260 (Vivado 2025.2, `Performance_ExplorePostRoutePhysOpt`;
-WNS +0.109 ns at 250 MHz; vtpgZero 3875 LUT / 2551 FF, monitor
-1021 LUT / 1103 FF):
+Measured on a KV260 with vtpgZero 0.8.0 (Vivado 2025.2,
+`Performance_ExplorePostRoutePhysOpt`; WNS +0.109 ns at 250 MHz; vtpgZero
+3875 LUT / 2551 FF, monitor 1021 LUT / 1103 FF). 0.8.1 builds the same
+design at WNS +0.211 ns with vtpgZero at 4023 LUT / 2612 FF; it has not
+been rerun on the board:
 
 ```text
 7680x4320, 8 px/clk, clock 249.9975 MHz, FRAME_RATE_DIV=4166625, active frame = 4151519 clocks
