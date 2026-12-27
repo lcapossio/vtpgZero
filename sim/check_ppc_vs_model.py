@@ -144,7 +144,9 @@ def run_capture(vvp_bin: Path, pat: int, width: int, height: int,
     names = {"smpte_side_d": "sm_d", "smpte_bar_c": "sm_c",
              "smpte_pluge_p": "sm_p", "smpte_row_h": "sm_h",
              "smpte_ramp_step": "sm_step",
-             "hg_step": "hg_step", "vg_step": "vg_step", "skip": "skip"}
+             "hg_step": "hg_step", "vg_step": "vg_step", "skip": "skip",
+             "bar_width": "bar_w", "checker_size": "chk_sz",
+             "grid_spacing": "grid_sp"}
     cmd += [f"+{names[k]}={v}" for k, v in (smpte or {}).items()]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or "OK:" not in r.stdout:
@@ -565,6 +567,44 @@ def check_one_beat_lines(tmp: Path) -> list[str]:
     return fails
 
 
+# ---- The wrap counters at small sizes. At PPC>1 the colour-bar, checker and
+# grid counters retire up to PPC bars, squares or grid cells a beat; every
+# other check runs them at one size each (8, 5, 7). Sizes 0 (clamped to 1)
+# up to PPC+1 give each lane the most wraps a beat can hold and the
+# boundaries of the wrap count, so both the add-after-select form and the
+# add-first form (CNT_ADD_FIRST, PPC=4) are checked at their limits.
+COUNTER_PATTERNS = (("colorbar", PAT_COLORBAR), ("checker", PAT_CHECKER),
+                    ("grid", PAT_GRID))
+COUNTER_W, COUNTER_H = 48, 6
+
+
+def counter_sizes(ppc: int) -> list[int]:
+    return sorted({0, 1, 2, 3, ppc - 1, ppc, ppc + 1} - {-1})
+
+
+def check_counter_sizes(tmp: Path) -> list[str]:
+    fails: list[str] = []
+    for ppc in (1, 2, 4, 8):
+        vvp_bin = tmp / f"counters_ppc{ppc}.vvp"
+        build(ppc, MODE_RGB, YUV_444, RAW_RGGB, RGB_ORDER_XILINX, 8, vvp_bin)
+        for size in counter_sizes(ppc):
+            over = {"bar_width": size, "checker_size": size,
+                    "grid_spacing": size}
+            for pname, pat in COUNTER_PATTERNS:
+                hexf = tmp / f"counters_{ppc}_{size}_{pname}.hex"
+                run_capture(vvp_bin, pat, COUNTER_W, COUNTER_H, hexf, over)
+                sim = load_beats(hexf)
+                mod = render_frame_beats(
+                    _model_cfg(pat, ppc, COUNTER_W, COUNTER_H, **over))
+                d = _first_diff(sim, mod)
+                label = f"size {size} ppc={ppc} pat={pname}"
+                if d is not None:
+                    fails.append(f"{label}: first_diff@{d}")
+                else:
+                    print(f"  OK  {label} ({len(sim)} beats)")
+    return fails
+
+
 # ---- A later frame of a free-running stream. Every other check captures
 # the first frame after enable, which frame_init starts from reset, so the
 # state a frame leaves for the next one went unchecked: the per-line state
@@ -688,6 +728,11 @@ def main() -> int:
                 all_fails += check_one_beat_lines(tmp)
             except RuntimeError as e:
                 all_fails.append(f"one beat per line: {e}")
+            try:
+                n += sum(len(counter_sizes(p)) for p in (1, 2, 4, 8))
+                all_fails += check_counter_sizes(tmp)
+            except RuntimeError as e:
+                all_fails.append(f"counter sizes: {e}")
             try:
                 n += 4
                 all_fails += check_frame_seams(tmp)

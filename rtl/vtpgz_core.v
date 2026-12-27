@@ -746,11 +746,19 @@ module vtpgz_core #(
     // NPPC>1. Their thresholds count+m*size are only ever compared against
     // values <= NPPC, so they are formed from the counter and the multiple
     // each clamped to 16 (clamp16): a 5-bit add instead of a 20-bit one in
-    // front of the compares. The counter update count + m*size - NPPC adds
-    // the registered value m*size - NPPC to the counter for every m in
-    // parallel, and the wrap count selects one, so no add follows the
-    // select. Both sit inside the counter's own feedback loop, which is
-    // what limits multi-pixel builds.
+    // front of the compares. The counter update count + m*size - NPPC uses
+    // the registered value m*size - NPPC. Both sit inside the counter's own
+    // feedback loop, which is what limits multi-pixel builds.
+    //
+    // CNT_ADD_FIRST picks where that add goes. At 1, count + (m*size -
+    // NPPC) is formed for every m in parallel and the wrap count selects
+    // one, so no add follows the select. At 0, the wrap count selects the
+    // step and one add follows. The values are the same. Only NPPC==4 adds
+    // first (about 90 LUT): there the add after the select was the worst
+    // path of a 130 MHz Artix-7 -1 build. NPPC==2 meets 130 MHz without it,
+    // where it would cost about 115 LUT, and at NPPC==8 it cost about 470
+    // LUT and gained no slack in the 250 MHz KV260 8K bench.
+    localparam CNT_ADD_FIRST = (NPPC == 4);
 
     generate if (EN_COLORBAR) begin : g_colorbar
         // Down-counter + parallel-threshold recurrence. bar_left is the count
@@ -795,18 +803,24 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(bar_width_eff, fm));
                 assign thr[fm] = {14'h0, st_sat + mw};
             end
-            // bar_left + m*width - NPPC for every wrap count m, each one
-            // adder from the state register, so the wrap count only selects
-            // the next count: the add is not in series with the thresholds,
-            // the wrap count and the select.
+            // Candidate for each wrap count m: m*width - NPPC, plus
+            // bar_left when CNT_ADD_FIRST (see above).
             wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(bar_width_eff, fm) - NPPC[15:0];
-                assign nxt_flat[16*fm +: 16] = bar_left + adj;
+                if (CNT_ADD_FIRST) begin : g_first
+                    assign nxt_flat[16*fm +: 16] = bar_left + adj;
+                end else begin : g_last
+                    assign nxt_flat[16*fm +: 16] = adj;
+                end
             end
-            assign cb_next = nxt_flat[16*wsel +: 16];
+            if (CNT_ADD_FIRST) begin : g_first
+                assign cb_next = nxt_flat[16*wsel +: 16];
+            end else begin : g_last
+                assign cb_next = bar_left + nxt_flat[16*wsel +: 16];
+            end
         end else begin : g_cb_full
             genvar cbt;
             for (cbt = 0; cbt < NPPC; cbt = cbt + 1) begin : g_cb_thr
@@ -1359,16 +1373,24 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(chk_size_eff, fm));
                 assign cthr[fm] = {14'h0, st_sat + mw};
             end
-            // chk_left + m*size - NPPC for every wrap count m, selected by
-            // the wrap count (see g_colorbar).
+            // Candidate for each wrap count m: m*size - NPPC, plus
+            // chk_left when CNT_ADD_FIRST (see g_colorbar).
             wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(chk_size_eff, fm) - NPPC[15:0];
-                assign nxt_flat[16*fm +: 16] = chk_left + adj;
+                if (CNT_ADD_FIRST) begin : g_first
+                    assign nxt_flat[16*fm +: 16] = chk_left + adj;
+                end else begin : g_last
+                    assign nxt_flat[16*fm +: 16] = adj;
+                end
             end
-            assign chk_next = nxt_flat[16*csel +: 16];
+            if (CNT_ADD_FIRST) begin : g_first
+                assign chk_next = nxt_flat[16*csel +: 16];
+            end else begin : g_last
+                assign chk_next = chk_left + nxt_flat[16*csel +: 16];
+            end
         end else begin : g_chk_full
             genvar kt;
             for (kt = 0; kt < NPPC; kt = kt + 1) begin : g_chk_thr
@@ -1601,16 +1623,24 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(grid_eff, fm));
                 assign gthr[fm] = {14'h0, st_sat + mw};
             end
-            // g_nc + m*spacing - NPPC for every wrap count m, selected by
-            // the wrap count (see g_colorbar).
+            // Candidate for each wrap count m: m*spacing - NPPC, plus g_nc
+            // when CNT_ADD_FIRST (see g_colorbar).
             wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(grid_eff, fm) - NPPC[15:0];
-                assign nxt_flat[16*fm +: 16] = g_nc + adj;
+                if (CNT_ADD_FIRST) begin : g_first
+                    assign nxt_flat[16*fm +: 16] = g_nc + adj;
+                end else begin : g_last
+                    assign nxt_flat[16*fm +: 16] = adj;
+                end
             end
-            assign grid_next = nxt_flat[16*gsel +: 16];
+            if (CNT_ADD_FIRST) begin : g_first
+                assign grid_next = nxt_flat[16*gsel +: 16];
+            end else begin : g_last
+                assign grid_next = g_nc + nxt_flat[16*gsel +: 16];
+            end
         end else begin : g_grid_full
             genvar gt;
             for (gt = 0; gt < NPPC; gt = gt + 1) begin : g_grid_thr

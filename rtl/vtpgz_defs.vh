@@ -11,8 +11,9 @@
 //   0.8.1 = current: timing only, output unchanged -- IMAGE at PPC>1
 //           registers each lane's address (block RAM), window flags and
 //           end-of-line flag a beat ahead; the line/frame end positions
-//           and the box border width are registered; the colour-bar,
-//           checker and grid counters add their step before the select.
+//           and the box border width are registered; at 4 pixels per
+//           clock the colour-bar, checker and grid counters add their step
+//           before the select.
 //   0.8.0: BREAKING -- HG_STEP/VG_STEP are Q12.16 (were Q8.8),
 //           so gradients and RAMP sweep the full 12-bit range at 8K. The
 //           per-line pattern state (VGRAD, checker/grid rows) now resets
