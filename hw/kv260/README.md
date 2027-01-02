@@ -180,7 +180,7 @@ yours (xsdb's `targets -target-properties` lists each target's
 Measured on a KV260 with vtpgZero 0.8.0 (Vivado 2025.2,
 `Performance_ExplorePostRoutePhysOpt`; WNS +0.109 ns at 250 MHz; vtpgZero
 3875 LUT / 2551 FF, monitor 1021 LUT / 1103 FF). 0.8.1 builds the same
-design at WNS +0.211 ns with vtpgZero at 4023 LUT / 2612 FF; it has not
+design at WNS +0.240 ns with vtpgZero at 3981 LUT / 2613 FF; it has not
 been rerun on the board:
 
 ```text

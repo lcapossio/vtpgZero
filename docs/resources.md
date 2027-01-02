@@ -20,22 +20,22 @@ No configuration below uses a BRAM or a DSP.
 
 | Config | LUT | FF |
 |---|---:|---:|
-| `full_rgb_8b`     | 1401 | 1268 |
-| `full_rgb_10b`    | 1401 | 1274 |
-| `full_rgb_12b`    | 1401 | 1280 |
-| `full_rgb_14b`    | 1401 | 1280 |
-| `full_rgb_16b`    | 1401 | 1280 |
-| `full_raw_8b`     | 1409 | 1256 |
-| `full_raw_10b`    | 1411 | 1258 |
-| `full_raw_12b`    | 1413 | 1260 |
-| `full_raw_14b`    | 1413 | 1260 |
-| `full_raw_16b`    | 1413 | 1260 |
-| `full_yuv_8b`     | 1338 | 1266 |
-| `full_yuv_10b`    | 1339 | 1272 |
-| `full_yuv_12b`    | 1339 | 1278 |
-| `full_yuv_14b`    | 1339 | 1278 |
-| `full_yuv_16b`    | 1338 | 1278 |
-| `full_yuv422_16b` | 1354 | 1268 |
+| `full_rgb_8b`     | 1440 | 1366 |
+| `full_rgb_10b`    | 1440 | 1372 |
+| `full_rgb_12b`    | 1440 | 1378 |
+| `full_rgb_14b`    | 1440 | 1378 |
+| `full_rgb_16b`    | 1440 | 1378 |
+| `full_raw_8b`     | 1448 | 1354 |
+| `full_raw_10b`    | 1450 | 1356 |
+| `full_raw_12b`    | 1452 | 1358 |
+| `full_raw_14b`    | 1452 | 1358 |
+| `full_raw_16b`    | 1452 | 1358 |
+| `full_yuv_8b`     | 1376 | 1364 |
+| `full_yuv_10b`    | 1376 | 1370 |
+| `full_yuv_12b`    | 1376 | 1376 |
+| `full_yuv_14b`    | 1376 | 1376 |
+| `full_yuv_16b`    | 1376 | 1376 |
+| `full_yuv422_16b` | 1436 | 1366 |
 
 The YUV path produces `{Y,Cb,Cr}` directly from the pattern generators (a
 per-build colour-bar palette, neutral chroma for the grayscale-style
@@ -52,23 +52,23 @@ barely moves the numbers.
 | `only_hgrad_yuv`      |  571 |  995 |
 | `only_vgrad_yuv`      |  581 |  995 |
 | `only_checker_yuv`    |  601 |  994 |
-| `only_moving_box_yuv` | 1066 | 1091 |
+| `only_moving_box_yuv` | 1081 | 1157 |
 | `only_grid_yuv`       |  582 |  991 |
 | `only_ramp_yuv`       |  571 |  995 |
 | `only_noise_yuv`      |  543 |  979 |
 
-Per-feature deltas relative to `baseline_solid_yuv` (538 LUT / 958 FF):
+Per-feature deltas relative to `baseline_solid_yuv` (539 LUT / 960 FF):
 
 | Feature | ΔLUT | ΔFF |
 |---|---:|---:|
-| `EN_COLORBAR`   |  +98 | +29 |
-| `EN_HGRAD`      |  +33 | +37 |
-| `EN_VGRAD`      |  +43 | +37 |
-| `EN_CHECKER`    |  +63 | +36 |
-| `EN_MOVING_BOX` | **+528** | +133 |
-| `EN_GRID`       |  +44 | +33 |
-| `EN_RAMP`       |  +33 | +37 |
-| `EN_NOISE`      |   +5 | +21 |
+| `EN_COLORBAR`   |  +99 | +29 |
+| `EN_HGRAD`      |  +36 | +37 |
+| `EN_VGRAD`      |  +36 | +37 |
+| `EN_CHECKER`    |  +62 | +36 |
+| `EN_MOVING_BOX` | **+542** | +197 |
+| `EN_GRID`       |  +47 | +33 |
+| `EN_RAMP`       |  +36 | +37 |
+| `EN_NOISE`      |   +6 | +21 |
 
 `EN_MOVING_BOX` is by far the most expensive feature (the bouncing
 position arithmetic and per-pixel range comparators for the overlay).
@@ -83,9 +83,9 @@ width up to 65535. At PPC=8 the all-patterns build grew by 67 LUT / 77 FF.
 
 | Config | LUT | FF |
 |---|---:|---:|
-| `tiny_raw_8b` (only EN_SOLID, OUTPUT_MODE=RAW, BPC=8) | **546** | 946 |
+| `tiny_raw_8b` (only EN_SOLID, OUTPUT_MODE=RAW, BPC=8) | **547** | 948 |
 
-This is the absolute minimum: 1 pattern, RAW Bayer 8 bpc. ~546 LUTs total.
+This is the absolute minimum: 1 pattern, RAW Bayer 8 bpc. ~547 LUTs total.
 Useful as an image-sensor-emulator for camera/ISP bring-up where you only
 need a controllable raw stream.
 
@@ -98,12 +98,12 @@ pixels per beat. Reproducible on its own with `python synth/run_matrix.py ppc`.
 
 | Config | LUT | FF | beat width | vs `ppc1` |
 |---|---:|---:|---:|---|
-| `ppc1_full_rgb_8b` | 1438 | 1364 |  24b | — |
-| `ppc2_full_rgb_8b` | 1858 | 1594 |  48b | +29% LUT / +17% FF |
-| `ppc4_full_rgb_8b` | 2623 | 1926 |  96b | +82% LUT / +41% FF |
-| `ppc8_full_rgb_8b` | 3999 | 2620 | 192b | +178% LUT / +92% FF |
+| `ppc1_full_rgb_8b` | 1440 | 1366 |  24b | — |
+| `ppc2_full_rgb_8b` | 1751 | 1595 |  48b | +22% LUT / +17% FF |
+| `ppc4_full_rgb_8b` | 2598 | 1928 |  96b | +80% LUT / +41% FF |
+| `ppc8_full_rgb_8b` | 3950 | 2613 | 192b | +174% LUT / +91% FF |
 
-8× the per-clock pixel throughput costs about 2.8× the LUTs. The pattern
+8× the per-clock pixel throughput costs about 2.7× the LUTs. The pattern
 generators, colour-bar compares and packers replicate per lane; the shared
 timing FSM, moving-box position arithmetic and config registers do not.
 At PPC>1 the per-lane multiples of the bar width, checker size, grid spacing
@@ -116,9 +116,12 @@ parallel (PPC+1 adders each) and select one, which takes the add out of
 their feedback loop; that is about 90 of the LUTs at PPC=4. The same form
 would cost about 115 LUT at PPC=2, which meets timing without it, and
 about 500 at PPC=8, where it did not help in the full KV260 design (see
-below). 0.8.0 measured 1428 / 1845 / 2533 / 3979 LUT for PPC 1 / 2 / 4 / 8
-in the same run; 0.8.1 adds registers for the line and frame end
-positions and the box border width.
+below). With the same script, 0.8.0 measures 1428 / 1845 / 2533 / 3979
+LUT and 1300 / 1530 / 1864 / 2550 FF for PPC 1 / 2 / 4 / 8. 0.8.1 adds
+registers for the line and frame end positions, the box border width and
+the start-up settle count (63 to 66 FF). Its LUT counts land within about
+100 of 0.8.0's either way (below them at PPC 2 and 8), as synthesis maps
+the changed logic differently.
 
 Versions of this table before September 2026 reported +56% LUT at PPC=8.
 Those numbers came from RTL where several lanes drove the same pipeline
@@ -140,23 +143,25 @@ Out-of-context place and route of `vtpgz_axilite_top`, all patterns, RGB
 
 | Part | WNS at 4.0 ns | fmax |
 |---|---:|---:|
-| `xczu7ev-ffvc1156-2-e` (ZU7EV, -2) | +0.609 ns | ~295 MHz |
-| `xck26-sfvc784-2LV-c` (KV260 SOM, -2LV at 0.72 V) | +0.328 ns | ~272 MHz |
+| `xczu7ev-ffvc1156-2-e` (ZU7EV, -2) | +0.446 ns | ~281 MHz |
+| `xck26-sfvc784-2LV-c` (KV260 SOM, -2LV at 0.72 V) | +0.076 ns | ~255 MHz |
 
-Both meet 8Kp60 with margin at default strategies. Before 0.8.1 the
+Both meet 250 MHz at default strategies. Before 0.8.1 the
 limiting path on both was the colour-bar wrap counter's feedback loop
 (`bar_left`: clamp, threshold compare, wrap count, step select, add), and
 the KV260 measured −0.006 ns when this table was first made (+0.227 ns
 when 0.8.0 was rerun beside 0.8.1). On 0.8.1 the worst path on the KV260
-part is the checker counter into a lane's pattern register, and on the
-ZU7EV the checker size register into its registered per-lane multiples,
-a path that only matters on the clock after a register write. Forming the
-counters' next value for every wrap count in parallel, as 0.8.1 does at 4
-pixels per clock, gave +0.368 / +0.754 ns here for about 500 more LUT, but
+part is the checker counter's own feedback loop, and on the ZU7EV the bar
+width register into its registered per-lane multiples, a path that only
+matters on the clock after a register write. These out-of-context slacks
+move by about 0.25 ns with small RTL changes: an earlier 0.8.1 build
+measured +0.328 / +0.609 ns. Forming the counters' next value for every
+wrap count in parallel, as 0.8.1 does at 4 pixels per clock, gave +0.368
+/ +0.754 ns in that run for about 500 more LUT, but
 the full KV260 bench design then closed with less slack than without it
-(+0.162 ns against +0.211 ns), so 8 pixels per clock keeps the add after
+(+0.162 ns against +0.211 ns side by side), so 8 pixels per clock keeps the add after
 the select. That design, built with `Performance_ExplorePostRoutePhysOpt`,
-closes 250 MHz at +0.211 ns on 0.8.1 (+0.109 ns on 0.8.0), and on 0.8.0
+closes 250 MHz at +0.240 ns on 0.8.1 (+0.109 ns on 0.8.0), and on 0.8.0
 the board runs 8Kp60 on every pattern.
 See [hw/kv260/README.md](../hw/kv260/README.md#8k-throughput-bench) for
 the in-system build and the hardware measurement. Reproduce with:
@@ -170,13 +175,12 @@ vivado -mode batch -nojournal -source synth/ooc_timing.tcl \
 
 | Config | LUT | FF |
 |---|---:|---:|
-| `ppc1_full_rgb_8b_interlace` | 1392 | 1272 |
-| `ppc4_full_rgb_8b_interlace` | 2285 | 1837 |
+| `ppc1_full_rgb_8b_interlace` | 1444 | 1370 |
+| `ppc4_full_rgb_8b_interlace` | 2594 | 1932 |
 
-`EN_INTERLACE=1` costs 4 FF. The LUT counts land below the progressive
-builds (−9 at PPC=1, −165 at PPC=4), which is synthesis variation rather
-than a saving. `ppc4_full_rgb_8b_interlace` is the core
-build of the Arty A7 demo.
+`EN_INTERLACE=1` costs 4 FF. The LUT counts differ from the progressive
+builds by +4 at PPC=1 and −4 at PPC=4, which is synthesis variation.
+`ppc4_full_rgb_8b_interlace` is the core build of the Arty A7 demo.
 
 ## YUV colorimetry
 
@@ -184,23 +188,24 @@ All patterns, YUV 4:4:4.
 
 | Config | PPC | LUT | FF |
 |---|---:|---:|---:|
-| `yuv_10b_601full`   | 1 | 1339 | 1272 |
-| `yuv_10b_709full`   | 1 | 1330 | 1270 |
-| `yuv_10b_709lim`    | 1 | 1414 | 1271 |
-| `yuv_10b_709lim_75` | 1 | 1415 | 1271 |
-| `yuv_8b_709lim`     | 1 | 1404 | 1261 |
-| `yuv_10b_601full`   | 4 | 2306 | 1849 |
-| `yuv_10b_709full`   | 4 | 2315 | 1841 |
-| `yuv_10b_709lim`    | 4 | 2700 | 1843 |
-| `yuv_10b_709lim_75` | 4 | 2688 | 1843 |
-| `yuv_8b_709lim`     | 4 | 2640 | 1803 |
+| `yuv_10b_601full`   | 1 | 1376 | 1370 |
+| `yuv_10b_709full`   | 1 | 1424 | 1368 |
+| `yuv_10b_709lim`    | 1 | 1498 | 1369 |
+| `yuv_10b_709lim_75` | 1 | 1481 | 1369 |
+| `yuv_8b_709lim`     | 1 | 1472 | 1359 |
+| `yuv_10b_601full`   | 4 | 2583 | 1944 |
+| `yuv_10b_709full`   | 4 | 2580 | 1936 |
+| `yuv_10b_709lim`    | 4 | 2873 | 1937 |
+| `yuv_10b_709lim_75` | 4 | 2877 | 1937 |
+| `yuv_8b_709lim`     | 4 | 2854 | 1897 |
 
 The matrix (`YUV_MATRIX`) and the bar level (`BAR_LEVEL`) only change the
-colour-bar palette constants, so they cost nothing. Limited range
+colour-bar palette constants, so they cost no logic; the differences
+between those rows are synthesis variation. Limited range
 (`YUV_RANGE=1`) adds the luma map for the gradients, checker, ramp and noise:
 a shift-and-add constant multiply, no DSP, applied once per lane after the
-stage-1 register to whichever of those patterns is selected. That is +84 LUT
-at PPC=1 and +385 LUT at PPC=4 over the full-range BT.709 build.
+stage-1 register to whichever of those patterns is selected. That is +74 LUT
+at PPC=1 and +293 LUT at PPC=4 over the full-range BT.709 build.
 
 ## SMPTE RP 219 chart
 
@@ -211,13 +216,13 @@ removes its registers and logic entirely. Reproducible on its own with
 
 | Config | PPC | LUT | FF | ΔLUT | ΔFF |
 |---|---:|---:|---:|---:|---:|
-| `only_smpte_yuv` (vs `baseline_solid_yuv`) | 1 | 1237 | 1631 |  +699 |  +673 |
-| `ppc1_full_rgb_8b_smpte`    | 1 | 2020 | 1922 |  +619 |  +654 |
-| `ppc2_full_rgb_8b_smpte`    | 2 | 2426 | 2215 |  +761 |  +716 |
-| `ppc4_full_rgb_8b_smpte`    | 4 | 3659 | 2666 | +1209 |  +833 |
-| `ppc8_full_rgb_8b_smpte`    | 8 | 5737 | 3604 | +1835 | +1083 |
-| `ppc1_yuv_10b_709lim_smpte` | 1 | 2259 | 1938 |  +845 |  +667 |
-| `ppc4_yuv_10b_709lim_smpte` | 4 | 3947 | 2693 | +1247 |  +850 |
+| `only_smpte_yuv` (vs `baseline_solid_yuv`) | 1 | 1238 | 1633 |  +699 |  +673 |
+| `ppc1_full_rgb_8b_smpte`    | 1 | 2102 | 2018 |  +662 |  +652 |
+| `ppc2_full_rgb_8b_smpte`    | 2 | 2592 | 2313 |  +841 |  +718 |
+| `ppc4_full_rgb_8b_smpte`    | 4 | 3745 | 2762 | +1147 |  +834 |
+| `ppc8_full_rgb_8b_smpte`    | 8 | 5910 | 3705 | +1960 | +1092 |
+| `ppc1_yuv_10b_709lim_smpte` | 1 | 2290 | 2036 |  +792 |  +667 |
+| `ppc4_yuv_10b_709lim_smpte` | 4 | 4171 | 2788 | +1298 |  +851 |
 
 No DSP in any of them. About 600 FF are shared, whatever the PPC: the
 three geometry registers, the registered derived widths (each also held
