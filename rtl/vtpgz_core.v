@@ -348,15 +348,27 @@ module vtpgz_core #(
     localparam [15:0] WIDTH_ALIGN_MASK = 16'hFFFF - (NPPC - 1);
     reg [15:0] img_width_eff;
     reg [15:0] img_height_eff;
+    // Line and frame end positions (img_*_eff less one beat / one line),
+    // registered with the clamps so the last_x/last_y compares that steer
+    // every pattern accumulator do not carry a subtractor.
+    reg [15:0] x_last_pos;
+    reg [15:0] y_last_pos;
     always @(posedge aclk) begin
         if (!aresetn) begin
             img_width_eff  <= NPPC[15:0];
             img_height_eff <= 16'h1;
+            x_last_pos     <= 16'h0;
+            y_last_pos     <= 16'h0;
         end else begin
             img_width_eff  <= ((cfg_img_width & WIDTH_ALIGN_MASK) == 16'h0)
                                   ? NPPC[15:0]
                                   : (cfg_img_width & WIDTH_ALIGN_MASK);
             img_height_eff <= (cfg_img_height == 16'h0) ? 16'h1 : cfg_img_height;
+            x_last_pos     <= ((cfg_img_width & WIDTH_ALIGN_MASK) == 16'h0)
+                                  ? 16'h0
+                                  : ((cfg_img_width & WIDTH_ALIGN_MASK) - NPPC[15:0]);
+            y_last_pos     <= (cfg_img_height == 16'h0) ? 16'h0
+                                                        : (cfg_img_height - 16'd1);
         end
     end
     // Wrap threshold for the internal-sync divider, pre-computed and
@@ -432,7 +444,19 @@ module vtpgz_core #(
         else          ext_sync_q <= frame_sync_in;
     end
     wire ext_sync_pulse = frame_sync_in & ~ext_sync_q;
-    wire frame_start    = cfg_sw_fsync | (cfg_ext_sync ? ext_sync_pulse : int_sync_pulse);
+    // No frame starts until what the core registers from the configuration
+    // has settled after reset. The deepest chain is the image window's at
+    // NPPC>1: img_width_eff, then the window thresholds, then their matches,
+    // which the frame start loads, so a frame may start on the fourth clock
+    // after reset at the earliest. A sync before then is not taken.
+    reg [1:0] settle_cnt;
+    always @(posedge aclk) begin
+        if (!aresetn)                settle_cnt <= 2'd0;
+        else if (settle_cnt != 2'd3) settle_cnt <= settle_cnt + 2'd1;
+    end
+    wire cfg_settled    = (settle_cnt == 2'd3);
+    wire frame_start    = cfg_settled &
+                          (cfg_sw_fsync | (cfg_ext_sync ? ext_sync_pulse : int_sync_pulse));
 
     // ---------------- timing engine ----------------
     // States: IDLE -> ACTIVE (one frame) -> IDLE
@@ -460,8 +484,8 @@ module vtpgz_core #(
     // At NPPC pixels/beat the base counter x holds lane 0's coordinate and
     // advances by NPPC; the final beat of a line starts NPPC pixels before
     // the width (width is a multiple of NPPC). At NPPC==1 this is (x==W-1).
-    wire        last_x = (x == img_width_eff  - NPPC[15:0]);
-    wire        last_y = (y == img_height_eff - 16'd1);
+    wire        last_x = (x == x_last_pos);
+    wire        last_y = (y == y_last_pos);
     wire        end_of_frame = last_x & last_y;
 
     // Frame init pulse: high for the single cycle when the FIRST frame
@@ -735,9 +759,18 @@ module vtpgz_core #(
     // values <= NPPC, so they are formed from the counter and the multiple
     // each clamped to 16 (clamp16): a 5-bit add instead of a 20-bit one in
     // front of the compares. The counter update count + m*size - NPPC uses
-    // the registered value m*size - NPPC, one add after the select. Both
-    // sit inside the counter's own feedback loop, which is what limits
-    // NPPC==8.
+    // the registered value m*size - NPPC. Both sit inside the counter's own
+    // feedback loop, which is what limits multi-pixel builds.
+    //
+    // CNT_ADD_FIRST picks where that add goes. At 1, count + (m*size -
+    // NPPC) is formed for every m in parallel and the wrap count selects
+    // one, so no add follows the select. At 0, the wrap count selects the
+    // step and one add follows. The values are the same. Only NPPC==4 adds
+    // first (about 90 LUT): there the add after the select was the worst
+    // path of a 130 MHz Artix-7 -1 build. NPPC==2 meets 130 MHz without it,
+    // where it would cost about 115 LUT, and at NPPC==8 it cost about 470
+    // LUT and gained no slack in the 250 MHz KV260 8K bench.
+    localparam CNT_ADD_FIRST = (NPPC == 4);
 
     generate if (EN_COLORBAR) begin : g_colorbar
         // Down-counter + parallel-threshold recurrence. bar_left is the count
@@ -768,11 +801,11 @@ module vtpgz_core #(
         // Thresholds: one adder each from the registered state.
         wire [19:0] thr [0:NPPC-1] /* verilator split_var */;
         wire [3:0]  wsel;
-        // NPPC>1: clamped thresholds and the registered per-beat step
+        // NPPC>1: clamped thresholds and the next count for each wrap count
         // (see clamp16 / mul_small). NPPC==1 keeps the full-width form.
         // coverage_off: constant 0 at NPPC==1, the coverage build.
         // verilator coverage_off
-        wire [15:0] cb_step;
+        wire [15:0] cb_next;
         // verilator coverage_on
         if (NPPC > 1) begin : g_cb_fast
             wire [5:0] st_sat = clamp16({4'h0, bar_left});
@@ -782,20 +815,30 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(bar_width_eff, fm));
                 assign thr[fm] = {14'h0, st_sat + mw};
             end
-            wire [16*(NPPC+1)-1:0] adj_flat;
+            // Candidate for each wrap count m: m*width - NPPC, plus
+            // bar_left when CNT_ADD_FIRST (see above).
+            wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(bar_width_eff, fm) - NPPC[15:0];
-                assign adj_flat[16*fm +: 16] = adj;
+                if (CNT_ADD_FIRST) begin : g_first
+                    assign nxt_flat[16*fm +: 16] = bar_left + adj;
+                end else begin : g_last
+                    assign nxt_flat[16*fm +: 16] = adj;
+                end
             end
-            assign cb_step = adj_flat[16*wsel +: 16];
+            if (CNT_ADD_FIRST) begin : g_first
+                assign cb_next = nxt_flat[16*wsel +: 16];
+            end else begin : g_last
+                assign cb_next = bar_left + nxt_flat[16*wsel +: 16];
+            end
         end else begin : g_cb_full
             genvar cbt;
             for (cbt = 0; cbt < NPPC; cbt = cbt + 1) begin : g_cb_thr
                 assign thr[cbt] = {4'h0, bar_left} + wmul[cbt];
             end
-            assign cb_step = 16'h0;   // unused at NPPC==1
+            assign cb_next = 16'h0;   // unused at NPPC==1
         end
 
         // Beat-level wrap count: thresholds <= NPPC (NPPC <= 8, 4 bits).
@@ -863,7 +906,7 @@ module vtpgz_core #(
                     bar_left <= bar_width_eff;
                     bar_idx  <= 3'h0;
                 end else begin
-                    bar_left <= (NPPC > 1) ? bar_left + cb_step
+                    bar_left <= (NPPC > 1) ? cb_next
                                            : bar_left + wrap_add[15:0] - NPPC[15:0];
                     bar_idx  <= bar_idx + wraps[2:0];
                 end
@@ -1328,11 +1371,11 @@ module vtpgz_core #(
         end
         wire [19:0] cthr [0:NPPC-1] /* verilator split_var */;
         wire [3:0]  csel;
-        // NPPC>1: clamped thresholds and the registered per-beat step
+        // NPPC>1: clamped thresholds and the next count for each wrap count
         // (see clamp16 / mul_small). NPPC==1 keeps the full-width form.
         // coverage_off: constant 0 at NPPC==1, the coverage build.
         // verilator coverage_off
-        wire [15:0] chk_step;
+        wire [15:0] chk_next;
         // verilator coverage_on
         if (NPPC > 1) begin : g_chk_fast
             wire [5:0] st_sat = clamp16({4'h0, chk_left});
@@ -1342,20 +1385,30 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(chk_size_eff, fm));
                 assign cthr[fm] = {14'h0, st_sat + mw};
             end
-            wire [16*(NPPC+1)-1:0] adj_flat;
+            // Candidate for each wrap count m: m*size - NPPC, plus
+            // chk_left when CNT_ADD_FIRST (see g_colorbar).
+            wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(chk_size_eff, fm) - NPPC[15:0];
-                assign adj_flat[16*fm +: 16] = adj;
+                if (CNT_ADD_FIRST) begin : g_first
+                    assign nxt_flat[16*fm +: 16] = chk_left + adj;
+                end else begin : g_last
+                    assign nxt_flat[16*fm +: 16] = adj;
+                end
             end
-            assign chk_step = adj_flat[16*csel +: 16];
+            if (CNT_ADD_FIRST) begin : g_first
+                assign chk_next = nxt_flat[16*csel +: 16];
+            end else begin : g_last
+                assign chk_next = chk_left + nxt_flat[16*csel +: 16];
+            end
         end else begin : g_chk_full
             genvar kt;
             for (kt = 0; kt < NPPC; kt = kt + 1) begin : g_chk_thr
                 assign cthr[kt] = {4'h0, chk_left} + cwmul[kt];
             end
-            assign chk_step = 16'h0;  // unused at NPPC==1
+            assign chk_next = 16'h0;  // unused at NPPC==1
         end
         wire [NPPC-1:0] cwr_hit;
         genvar kw;
@@ -1410,7 +1463,7 @@ module vtpgz_core #(
                     chk_left  <= chk_size_eff;
                     chk_sel_x <= 1'b0;
                 end else begin
-                    chk_left  <= (NPPC > 1) ? chk_left + chk_step
+                    chk_left  <= (NPPC > 1) ? chk_next
                                             : chk_left + cwrap_add[15:0] - NPPC[15:0];
                     chk_sel_x <= chk_sel_x ^ (^cwr_hit);
                 end
@@ -1568,11 +1621,11 @@ module vtpgz_core #(
         end
         wire [19:0] gthr [0:NPPC-1] /* verilator split_var */;
         wire [3:0]  gsel;
-        // NPPC>1: clamped thresholds and the registered per-beat step
+        // NPPC>1: clamped thresholds and the next count for each wrap count
         // (see clamp16 / mul_small). NPPC==1 keeps the full-width form.
         // coverage_off: constant 0 at NPPC==1, the coverage build.
         // verilator coverage_off
-        wire [15:0] grid_step;
+        wire [15:0] grid_next;
         // verilator coverage_on
         if (NPPC > 1) begin : g_grid_fast
             wire [5:0] st_sat = clamp16({4'h0, g_nc});
@@ -1582,20 +1635,30 @@ module vtpgz_core #(
                 always @(posedge aclk) mw <= clamp16(mul_small(grid_eff, fm));
                 assign gthr[fm] = {14'h0, st_sat + mw};
             end
-            wire [16*(NPPC+1)-1:0] adj_flat;
+            // Candidate for each wrap count m: m*spacing - NPPC, plus g_nc
+            // when CNT_ADD_FIRST (see g_colorbar).
+            wire [16*(NPPC+1)-1:0] nxt_flat;
             for (fm = 0; fm <= NPPC; fm = fm + 1) begin : g_adj
                 reg [15:0] adj;
                 always @(posedge aclk)
                     adj <= mul_small(grid_eff, fm) - NPPC[15:0];
-                assign adj_flat[16*fm +: 16] = adj;
+                if (CNT_ADD_FIRST) begin : g_first
+                    assign nxt_flat[16*fm +: 16] = g_nc + adj;
+                end else begin : g_last
+                    assign nxt_flat[16*fm +: 16] = adj;
+                end
             end
-            assign grid_step = adj_flat[16*gsel +: 16];
+            if (CNT_ADD_FIRST) begin : g_first
+                assign grid_next = nxt_flat[16*gsel +: 16];
+            end else begin : g_last
+                assign grid_next = g_nc + nxt_flat[16*gsel +: 16];
+            end
         end else begin : g_grid_full
             genvar gt;
             for (gt = 0; gt < NPPC; gt = gt + 1) begin : g_grid_thr
                 assign gthr[gt] = {4'h0, g_nc} + gwmul[gt];
             end
-            assign grid_step = 16'h0; // unused at NPPC==1
+            assign grid_next = 16'h0; // unused at NPPC==1
         end
         // Columns consumed this beat: thresholds < NPPC.
         wire [NPPC-1:0] gwr_hit;
@@ -1639,7 +1702,7 @@ module vtpgz_core #(
                 gy_cnt <= 16'h0;
             end else if (source_advance) begin
                 if (last_x) g_nc <= 16'h0;
-                else        g_nc <= (NPPC > 1) ? g_nc + grid_step
+                else        g_nc <= (NPPC > 1) ? grid_next
                                                : g_nc + gwrap_add[15:0] - NPPC[15:0];
 
                 if (end_of_frame)                             gy_cnt <= 16'h0;
@@ -1821,45 +1884,162 @@ module vtpgz_core #(
             assign image_g_bus = image_g;
             assign image_b_bus = image_b;
         end else begin : g_img_ppcN
-            // ---- NPPC>1: N replicated memories, combinational read ----
+            // ---- NPPC>1: N replicated memories, registered addresses ----
             // Each lane reads its own copy at column (x+lane), so the image
             // is shift-free and matches the reference model exactly (the
             // NPPC==1 registered read's 1-px shift does not apply). Cost is
             // N image copies -- keep IMAGE_W/H modest for high PPC.
-            reg [ACC_X_W-1:0] acc_x;   // base = lane 0 acc at pixel x
-            wire [ACC_X_W-1:0] axc [0:NPPC] /* verilator split_var */;
+            //
+            // The lanes' window flags and addresses are worked out a beat
+            // ahead, for the position the source steps to next (x/y as the
+            // counter above moves them; (0,0) while idle), and registered,
+            // so a beat's cycle holds only the memory read and the pattern
+            // mux. The window compares use thresholds registered from the
+            // offsets (cfg_img_* is set before the frame starts).
+            // IMAGE_OUT_W/H have no declared width and may be passed sized
+            // (16'd8), so take them as integers before selecting 17 bits.
+            localparam integer       OUT_W_I = IMAGE_OUT_W;
+            localparam integer       OUT_H_I = IMAGE_OUT_H;
+            localparam signed [16:0] OUT_W_S = OUT_W_I[16:0];
+            localparam signed [16:0] OUT_H_S = OUT_H_I[16:0];
+            wire signed [16:0] x_s = {1'b0, x};
+            wire signed [16:0] y_s = {1'b0, y};
+            reg  signed [16:0] y_lo1, y_hi1;   // the lines before the window's first row and after its last
+            reg                iy_first;       // row 0 in the window
+            reg                iy_q;           // the current beat's row in the window
+            always @(posedge aclk) begin
+                y_lo1    <= $signed({1'b0, img_y_off}) - 17'sd1;
+                y_hi1    <= $signed({1'b0, img_y_off}) + OUT_H_S - 17'sd1;
+                iy_first <= (img_y_off == 16'h0);
+            end
+
+            // The beat's end-of-line flag, kept here a beat ahead (equal to
+            // last_x) so the width compare stays out of the lookahead:
+            // the next beat is last if the line is one beat wide (it starts
+            // a line) or if x is two beats from the end (it does not).
+            reg  [15:0] w_last2;                // img_width_eff - 2*NPPC
+            reg         w_one;                  // img_width_eff == NPPC
+            reg         lx_q;                   // the current beat is last
+            always @(posedge aclk) begin
+                w_last2 <= img_width_eff - {NPPC[14:0], 1'b0};
+                w_one   <= (img_width_eff == NPPC[15:0]);
+            end
+
+            // the next beat
+            wire nx_zero = !active || lx_q;            // it starts a line
+            wire lx_nx   = nx_zero ? w_one : (x == w_last2);
+            // y steps a line at a time from the frame's first, so the rows
+            // enter the window at one y and leave at another; equality
+            // matches keep the carry chains off the path (leaving first).
+            wire in_y_nx = !active          ? iy_first
+                         : !lx_q            ? iy_q
+                         : (y_s == y_hi1)   ? 1'b0
+                         : (y_s == y_lo1)   ? 1'b1
+                         :                    iy_q;
+            /* verilator lint_off UNUSEDSIGNAL */   // the fraction bits
+            wire [ACC_Y_W-1:0] acc_y_nx = !active ? {ACC_Y_W{1'b0}}
+                                        : (lx_q && iy_q) ? acc_y + IMG_Y_STEP[ACC_Y_W-1:0]
+                                        : acc_y;
+            /* verilator lint_on UNUSEDSIGNAL */
+            wire [IMG_LOG2H-1:0] src_y_nx = acc_y_nx[ACC_Y_W-1 -: IMG_LOG2H];
+
+            reg [ACC_X_W-1:0]  acc_x;   // lane 0's accumulator at the current beat
+            reg [NPPC-1:0]     in_q;    // the lanes' window flags, current beat
+            wire [NPPC-1:0]    in_nx;
+            wire [ACC_X_W-1:0] axc [0:NPPC] /* verilator split_var */;   // current beat
+            wire [ACC_X_W-1:0] axn [0:NPPC] /* verilator split_var */;   // next beat
             assign axc[0] = acc_x;
+            assign axn[0] = nx_zero ? {ACC_X_W{1'b0}} : axc[NPPC];
+            wire upd = !active || source_advance;
+
             genvar il;
             for (il = 0; il < NPPC; il = il + 1) begin : g_img_lane
-                wire [15:0] xl = x + il[15:0];
-                wire in_img_l = in_image_y &&
-                                (xl >= img_x_off) && (xl < img_x_off + IMAGE_OUT_W);
+                // The next beat's column x+NPPC+il against the window. x
+                // steps a beat at a time, so the lane enters the window at
+                // one x and leaves at another: the first beat-aligned x
+                // whose next column reaches off (x_in) and off+W (x_out),
+                // negative (never matched) when that is before the line.
+                // Equality matches keep the carry chains off the path. At a
+                // line start the column is il.
+                localparam integer       AH    = NPPC + il;   // next beat's column - x
+                localparam integer       LI    = il;
+                localparam integer       AL    = NPPC - 1;
+                localparam signed [16:0] AHEAD = AH[16:0];
+                localparam signed [16:0] LANE  = LI[16:0];
+                localparam signed [16:0] ALN   = AL[16:0];    // round up to a beat
+                // The matches against the current x are kept as flags,
+                // worked out a beat ahead (x then steps by NPPC, or starts
+                // a line at 0), so only a LUT is ahead of the accumulator.
+                localparam signed [16:0] STEP  = NPPC[16:0];
+                reg signed [16:0] x_in, x_out, x_in_m, x_out_m;
+                reg               x_first, in_0, out_0;
+                reg               ix_q;                       // in the window's columns
+                reg               at_in_q, at_out_q;          // x == x_in, x == x_out
+                always @(posedge aclk) begin
+                    x_in    <= ($signed({1'b0, img_x_off}) - AHEAD + ALN) & ~ALN;
+                    x_out   <= ($signed({1'b0, img_x_off}) + OUT_W_S - AHEAD + ALN) & ~ALN;
+                    x_in_m  <= x_in - STEP;
+                    x_out_m <= x_out - STEP;
+                    in_0    <= (x_in == 17'sd0);
+                    out_0   <= (x_out == 17'sd0);
+                    x_first <= (LANE >= $signed({1'b0, img_x_off})) &&
+                               (LANE <  $signed({1'b0, img_x_off}) + OUT_W_S);
+                end
+                wire ix_nx = nx_zero  ? x_first
+                           : at_out_q ? 1'b0
+                           : at_in_q  ? 1'b1
+                           :            ix_q;
+                always @(posedge aclk) begin
+                    if (!aresetn) begin
+                        ix_q     <= 1'b0;
+                        at_in_q  <= 1'b0;
+                        at_out_q <= 1'b0;
+                    end else if (upd) begin
+                        ix_q     <= ix_nx;
+                        at_in_q  <= nx_zero ? in_0  : (x_s == x_in_m);
+                        at_out_q <= nx_zero ? out_0 : (x_s == x_out_m);
+                    end
+                end
+                assign in_nx[il] = in_y_nx && ix_nx;
                 // Advance the accumulator only across in-window columns, so
-                // lane gl sees acc = (col - off)*step, i.e. src = model's
-                // ((X-off)*step>>16) & (IMAGE_W-1).
-                assign axc[il+1] = in_img_l ? (axc[il] + IMG_X_STEP[ACC_X_W-1:0])
-                                            : axc[il];
-                wire [IMG_LOG2W-1:0] sx_l = axc[il][ACC_X_W-1 -: IMG_LOG2W];
-                wire [IMG_ADDR_W-1:0] addr_l = {src_y, sx_l};
+                // lane il sees acc = (col - off)*step, i.e. src = model's
+                // ((X-off)*step>>16) & (IMAGE_W-1). The column window alone
+                // gates it, keeping the row compare off the address path:
+                // it starts again each line, and outside the window's rows
+                // the lane is black whatever it reads.
+                assign axc[il+1] = ix_q  ? (axc[il] + IMG_X_STEP[ACC_X_W-1:0]) : axc[il];
+                assign axn[il+1] = ix_nx ? (axn[il] + IMG_X_STEP[ACC_X_W-1:0]) : axn[il];
+                // No reset: the BRAM's own address register has none, and
+                // the lane shows the image only while in_q (reset) is set.
+                reg [IMG_ADDR_W-1:0] addr_q;
+                always @(posedge aclk) begin
+                    if (upd) addr_q <= {src_y_nx, axn[il][ACC_X_W-1 -: IMG_LOG2W]};
+                end
                 (* ram_style = "block" *)
                 reg [23:0] mem_l [0:IMG_DEPTH-1];
                 initial begin
                     $readmemh(IMAGE_HEX_FILE, mem_l);
                 end
                 reg [23:0] word_l;
-                always @* word_l = mem_l[addr_l];
+                always @* word_l = mem_l[addr_q];
                 wire [7:0] r8 = word_l[23:16];
                 wire [7:0] g8 = word_l[15:8];
                 wire [7:0] b8 = word_l[7:0];
-                assign image_r_bus[12*il +: 12] = in_img_l ? img_expand(r8) : BLACK_C0;
-                assign image_g_bus[12*il +: 12] = in_img_l ? img_expand(g8) : BLACK_C12;
-                assign image_b_bus[12*il +: 12] = in_img_l ? img_expand(b8) : BLACK_C12;
+                assign image_r_bus[12*il +: 12] = in_q[il] ? img_expand(r8) : BLACK_C0;
+                assign image_g_bus[12*il +: 12] = in_q[il] ? img_expand(g8) : BLACK_C12;
+                assign image_b_bus[12*il +: 12] = in_q[il] ? img_expand(b8) : BLACK_C12;
             end
             always @(posedge aclk) begin
-                if (!aresetn || frame_init) acc_x <= {ACC_X_W{1'b0}};
-                else if (source_advance) begin
-                    if (last_x) acc_x <= {ACC_X_W{1'b0}};
-                    else        acc_x <= axc[NPPC];
+                if (!aresetn) begin
+                    acc_x <= {ACC_X_W{1'b0}};
+                    in_q  <= {NPPC{1'b0}};
+                    iy_q  <= 1'b0;
+                    lx_q  <= 1'b0;
+                end else if (upd) begin
+                    acc_x <= axn[0];
+                    in_q  <= in_nx;
+                    iy_q  <= in_y_nx;
+                    lx_q  <= lx_nx;
                 end
             end
             assign image_r = image_r_bus[11:0];
@@ -2204,9 +2384,20 @@ module vtpgz_core #(
     // verilator coverage_on
     wire [NPPC-1:0] box_on_border_bus;        // per-lane border-ring membership
     generate if (EN_MOVING_BOX) begin : g_box_border
+        // The border width clamped to the box, registered: it follows the
+        // configuration only, and its compare and select would otherwise
+        // sit in front of the edge adders below.
         wire [15:0] bw_raw = {8'h0, cfg_box_border_width};
-        wire [15:0] bw_x = (bw_raw > box_width_eff)  ? box_width_eff  : bw_raw;
-        wire [15:0] bw_y = (bw_raw > box_height_eff) ? box_height_eff : bw_raw;
+        reg  [15:0] bw_x, bw_y;
+        always @(posedge aclk) begin
+            if (!aresetn) begin
+                bw_x <= 16'h0;
+                bw_y <= 16'h0;
+            end else begin
+                bw_x <= (bw_raw > box_width_eff)  ? box_width_eff  : bw_raw;
+                bw_y <= (bw_raw > box_height_eff) ? box_height_eff : bw_raw;
+            end
+        end
         // Right/bottom edge tests are written as `x + bw_x >= box_x + W`
         // rather than `x >= box_x + W - bw_x` so the two adders run in
         // parallel on independent operands.  The chained form let Vivado

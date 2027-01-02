@@ -307,6 +307,11 @@ Key behaviors:
   pipeline stages stall in place; nothing is dropped or repeated.
 - **Mid-frame syncs are dropped, not queued** — a `frame_start` while a frame
   is in flight is ignored (correct for a free-running vsync).
+- **The first frame starts on the fourth clock after reset at the earliest.**
+  The core registers parts of its configuration, and a sync in the first
+  three clocks after `aresetn` rises is dropped while they settle. For the
+  same reason, change the `cfg_*` inputs at least three clocks before the
+  frame start that should use them (AXI-Lite writes always are).
 - **Reset clears all state**, so the first frame after `cfg_enable` rises uses
   fresh pattern-counter state.
 
@@ -815,9 +820,9 @@ Measured on the full Arty A7-100T demo (Vivado 2025.2, default strategies):
 |---|---|
 | Target | Digilent Arty A7-100T (XC7A100TCSG324-1, speed grade -1) |
 | Clock | 100 MHz at 4 pixels/clock = 400 Mpixel/s (on-board 100 MHz osc via MMCM) |
-| WNS | +0.890 ns at 100 MHz (timing met, 0 failing endpoints) |
-| LUTs | 3589 / 63400 = 5.66% |
-| FFs | 3541 / 126800 = 2.79% |
+| WNS | +1.135 ns at 100 MHz (timing met, 0 failing endpoints) |
+| LUTs | 3811 / 63400 = 6.01% |
+| FFs | 3605 / 126800 = 2.84% |
 | BRAM36 | 8 / 135 = 5.93% |
 | Hardware test | **9/9 patterns byte-exact** vs Python model |
 
@@ -826,10 +831,10 @@ JTAG-AXI bridge + BRAM frame buffer + MMCM), and now also the
 `vtpgz_axis_to_flvdval` adapter and the `flv_monitor` raster instrument that
 the on-silicon parallel-video test reads — neither of which you pay for
 unless you instantiate them. Standalone, the all-patterns
-`vtpgz_axilite_top` is ~**1400 LUT / 1268 FF** (RGB-8b, OOC synth, no BRAM,
-no DSP), and ~2450 LUT at 4 pixels per clock. Pixels-per-clock scales
-sub-linearly: 8× throughput costs about 2.8× the LUTs. The smallest build
-(1 pattern, RAW-8b) is ~546 LUT.
+`vtpgz_axilite_top` is ~**1440 LUT / 1366 FF** (RGB-8b, OOC synth, no BRAM,
+no DSP), and ~2600 LUT at 4 pixels per clock. Pixels-per-clock scales
+sub-linearly: 8× throughput costs about 2.7× the LUTs. The smallest build
+(1 pattern, RAW-8b) is ~547 LUT.
 
 **8Kp60 on silicon.** On a KV260 (Zynq UltraScale+, -2LV), the core runs
 at 8 pixels per clock and 250 MHz and streams 7680x4320 at 60 fps (active
@@ -837,7 +842,7 @@ video; with CTA-861 blanking the 8Kp60 raster needs 297 MHz). Every
 frame has the full 4,147,200 beats with no mid-line bubble and an exact
 1/60 s period, and its CRC-32 matches the bit-exact model's for all nine
 patterns. Free-running, it reaches 60.2 fps. Out of context, a ZU7EV -2
-closes the core at ~284 MHz. The bench and its results are in
+closes the core at ~281 MHz. The bench and its results are in
 [hw/kv260/README.md](hw/kv260/README.md#8k-throughput-bench), and the
 fmax numbers in
 [docs/resources.md](docs/resources.md#frequency-on-ultrascale-8k-throughput).

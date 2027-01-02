@@ -102,6 +102,10 @@ small `BOX_BORDER` value frames the embedded image. Requires
 ## Pixels-per-clock note
 
 At `PIXELS_PER_CLOCK>1`, IMAGE / BOX_IMAGE replicate their source memory once
-per lane and read it combinationally, so keep `IMAGE_W`/`IMAGE_H` (and
-`BOX_IMAGE_W/H`) modest at high PPC — total image storage scales with
-`PIXELS_PER_CLOCK`.
+per lane, so keep `IMAGE_W`/`IMAGE_H` (and `BOX_IMAGE_W/H`) modest at high
+PPC — total image storage scales with `PIXELS_PER_CLOCK`. IMAGE works out
+each lane's address, row/column window and end-of-line flag a beat ahead and
+registers the address without a reset, so each lane's memory maps to block
+RAM and the beat holds only the read and the pattern mux (from 0.8.1; it
+closes 130 MHz at 4 pixels per clock on an Artix-7 -1). BOX_IMAGE still
+reads its memories combinationally.

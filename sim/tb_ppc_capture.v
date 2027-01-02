@@ -45,6 +45,12 @@ module tb_ppc_capture;
     parameter integer IMAGE_H     = 16;
     parameter integer IMAGE_OUT_W = 16;
     parameter integer IMAGE_OUT_H = 16;
+    // Width the image window size is passed to the core at. The core's
+    // IMAGE_OUT_W/H have no declared width, so a sized value (16'd8) keeps
+    // its own width there; 32 passes them as plain integers.
+    parameter integer IMAGE_OUT_BITS = 32;
+    localparam [IMAGE_OUT_BITS-1:0] IMAGE_OUT_W_P = IMAGE_OUT_W;
+    localparam [IMAGE_OUT_BITS-1:0] IMAGE_OUT_H_P = IMAGE_OUT_H;
     parameter IMAGE_HEX_FILE = "tests/images/mandrill_128x128.mem";
     parameter integer EN_BOX_IMAGE = 0;
     parameter integer BOX_IMAGE_W  = 8;
@@ -78,6 +84,9 @@ module tb_ppc_capture;
     // set (64.6 and 128.2 codes), so the per-lane carries at PPC>1 are
     // exercised.
     reg  [27:0] cfg_hg_step, cfg_vg_step;
+    // Bar width, checker size and grid spacing, from plusargs, so the wrap
+    // counters can be run at sizes near PIXELS_PER_CLOCK.
+    reg  [15:0] cfg_bar_w, cfg_chk_sz, cfg_grid_sp;
 
     wire [TDATA_WIDTH-1:0] m_tdata;
     wire                   m_tvalid;
@@ -99,8 +108,8 @@ module tb_ppc_capture;
         .EN_SMPTE     (EN_SMPTE),
         .IMAGE_W      (IMAGE_W),
         .IMAGE_H      (IMAGE_H),
-        .IMAGE_OUT_W  (IMAGE_OUT_W),
-        .IMAGE_OUT_H  (IMAGE_OUT_H),
+        .IMAGE_OUT_W  (IMAGE_OUT_W_P),
+        .IMAGE_OUT_H  (IMAGE_OUT_H_P),
         .IMAGE_HEX_FILE(IMAGE_HEX_FILE),
         .EN_BOX_IMAGE (EN_BOX_IMAGE),
         .BOX_IMAGE_W  (BOX_IMAGE_W),
@@ -131,11 +140,11 @@ module tb_ppc_capture;
         .cfg_box_height(16'd8),
         .cfg_box_dx(16'd1),
         .cfg_box_dy(16'd1),
-        .cfg_grid_spacing(16'd7),
+        .cfg_grid_spacing(cfg_grid_sp),
         .cfg_grid_color(24'hFF_FF_FF),
-        .cfg_checker_size(16'd5),
+        .cfg_checker_size(cfg_chk_sz),
         .cfg_frame_rate_div(32'd50),
-        .cfg_bar_width(16'd8),
+        .cfg_bar_width(cfg_bar_w),
         .cfg_hg_step(cfg_hg_step),
         .cfg_vg_step(cfg_vg_step),
         .cfg_box_border_color(24'hFF_00_00),
@@ -173,6 +182,8 @@ module tb_ppc_capture;
     integer skip, n_sof;   // frames to let pass before the captured one
     integer width, height, pat;
     integer sm_d, sm_c, sm_p, sm_h, sm_step, hg_step, vg_step;
+    integer bar_w, chk_sz, grid_sp;
+    integer start;         // clocks from reset release to cfg_enable
     integer n_tuser, n_tlast, bad_flag;
     reg [1023:0] out_path;
 
@@ -195,6 +206,17 @@ module tb_ppc_capture;
         if (!$value$plusargs("vg_step=%d", vg_step)) vg_step = 32'h0803C71;
         cfg_hg_step = hg_step[27:0];
         cfg_vg_step = vg_step[27:0];
+        if (!$value$plusargs("bar_w=%d",   bar_w))   bar_w   = 8;
+        if (!$value$plusargs("chk_sz=%d",  chk_sz))  chk_sz  = 5;
+        if (!$value$plusargs("grid_sp=%d", grid_sp)) grid_sp = 7;
+        cfg_bar_w   = bar_w[15:0];
+        cfg_chk_sz  = chk_sz[15:0];
+        cfg_grid_sp = grid_sp[15:0];
+        // +start=N raises cfg_enable N clocks after reset is released (0:
+        // already high at the release). The internal sync then starts the
+        // first frame a couple of clocks later, so small N checks that
+        // everything registered from the configuration has settled by then.
+        if (!$value$plusargs("start=%d", start)) start = 5;
 
         total_beats = (width / PIXELS_PER_CLOCK) * height;
         // +skip=N captures frame N+1 of a free-running stream instead of the
@@ -206,14 +228,14 @@ module tb_ppc_capture;
         cfg_img_width  = width[15:0];
         cfg_img_height = height[15:0];
         cfg_pattern    = pat[3:0];
-        cfg_enable     = 1'b0;
+        cfg_enable     = (start == 0);
         m_tready       = 1'b1;
 
         // reset
         aresetn = 1'b0;
         repeat (10) @(posedge aclk);
         aresetn = 1'b1;
-        repeat (5) @(posedge aclk);
+        repeat (start) @(posedge aclk);
         cfg_enable = 1'b1;   // internal free-run sync
 
         out_fd = $fopen(out_path, "w");
