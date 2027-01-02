@@ -307,6 +307,11 @@ Key behaviors:
   pipeline stages stall in place; nothing is dropped or repeated.
 - **Mid-frame syncs are dropped, not queued** — a `frame_start` while a frame
   is in flight is ignored (correct for a free-running vsync).
+- **The first frame starts on the fourth clock after reset at the earliest.**
+  The core registers parts of its configuration, and a sync in the first
+  three clocks after `aresetn` rises is dropped while they settle. For the
+  same reason, change the `cfg_*` inputs at least three clocks before the
+  frame start that should use them (AXI-Lite writes always are).
 - **Reset clears all state**, so the first frame after `cfg_enable` rises uses
   fresh pattern-counter state.
 

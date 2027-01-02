@@ -444,7 +444,19 @@ module vtpgz_core #(
         else          ext_sync_q <= frame_sync_in;
     end
     wire ext_sync_pulse = frame_sync_in & ~ext_sync_q;
-    wire frame_start    = cfg_sw_fsync | (cfg_ext_sync ? ext_sync_pulse : int_sync_pulse);
+    // No frame starts until what the core registers from the configuration
+    // has settled after reset. The deepest chain is the image window's at
+    // NPPC>1: img_width_eff, then the window thresholds, then their matches,
+    // which the frame start loads, so a frame may start on the fourth clock
+    // after reset at the earliest. A sync before then is not taken.
+    reg [1:0] settle_cnt;
+    always @(posedge aclk) begin
+        if (!aresetn)                settle_cnt <= 2'd0;
+        else if (settle_cnt != 2'd3) settle_cnt <= settle_cnt + 2'd1;
+    end
+    wire cfg_settled    = (settle_cnt == 2'd3);
+    wire frame_start    = cfg_settled &
+                          (cfg_sw_fsync | (cfg_ext_sync ? ext_sync_pulse : int_sync_pulse));
 
     // ---------------- timing engine ----------------
     // States: IDLE -> ACTIVE (one frame) -> IDLE
@@ -1884,8 +1896,12 @@ module vtpgz_core #(
             // so a beat's cycle holds only the memory read and the pattern
             // mux. The window compares use thresholds registered from the
             // offsets (cfg_img_* is set before the frame starts).
-            localparam signed [16:0] OUT_W_S = IMAGE_OUT_W[16:0];
-            localparam signed [16:0] OUT_H_S = IMAGE_OUT_H[16:0];
+            // IMAGE_OUT_W/H have no declared width and may be passed sized
+            // (16'd8), so take them as integers before selecting 17 bits.
+            localparam integer       OUT_W_I = IMAGE_OUT_W;
+            localparam integer       OUT_H_I = IMAGE_OUT_H;
+            localparam signed [16:0] OUT_W_S = OUT_W_I[16:0];
+            localparam signed [16:0] OUT_H_S = OUT_H_I[16:0];
             wire signed [16:0] x_s = {1'b0, x};
             wire signed [16:0] y_s = {1'b0, y};
             reg  signed [16:0] y_lo1, y_hi1;   // the lines before the window's first row and after its last

@@ -146,7 +146,7 @@ def run_capture(vvp_bin: Path, pat: int, width: int, height: int,
              "smpte_ramp_step": "sm_step",
              "hg_step": "hg_step", "vg_step": "vg_step", "skip": "skip",
              "bar_width": "bar_w", "checker_size": "chk_sz",
-             "grid_spacing": "grid_sp"}
+             "grid_spacing": "grid_sp", "start": "start"}
     cmd += [f"+{names[k]}={v}" for k, v in (smpte or {}).items()]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or "OK:" not in r.stdout:
@@ -154,7 +154,11 @@ def run_capture(vvp_bin: Path, pat: int, width: int, height: int,
 
 
 def load_beats(path: Path) -> list[int]:
-    return [int(line, 16) for line in path.read_text().split() if line.strip()]
+    words = path.read_text().split()
+    bad = next((w for w in words if any(ch in w.lower() for ch in "xz")), None)
+    if bad is not None:
+        raise ValueError(f"unknown bits in the captured beat {bad}")
+    return [int(w, 16) for w in words]
 
 
 def model_beats(pat: int, ppc: int, mode: int, sub: int, bayer: int,
@@ -605,6 +609,70 @@ def check_counter_sizes(tmp: Path) -> list[str]:
     return fails
 
 
+# ---- The first frame straight after reset. Every other check raises
+# cfg_enable five clocks after reset is released, by which time all that the
+# core registers from the configuration has settled. Here cfg_enable rises 0
+# to 4 clocks after the release, so the internal sync starts the first frame
+# as early as it can; the frame must still match the model.
+EARLY_STARTS = range(5)
+
+
+def check_early_start(tmp: Path) -> list[str]:
+    fails: list[str] = []
+    for ppc in (1, 2, 4, 8):
+        vvp_bin = tmp / f"early_ppc{ppc}.vvp"
+        build(ppc, MODE_RGB, YUV_444, RAW_RGGB, RGB_ORDER_XILINX, 8, vvp_bin)
+        for start in EARLY_STARTS:
+            for pname, pat in PPC_PATTERNS:
+                if pname == "image" and ppc == 1:
+                    continue                    # 1-px shift at PPC=1
+                hexf = tmp / f"early_{ppc}_{start}_{pname}.hex"
+                run_capture(vvp_bin, pat, 32, 12, hexf, {"start": start})
+                label = f"enable {start} clocks after reset ppc={ppc} pat={pname}"
+                try:
+                    sim = load_beats(hexf)
+                except ValueError as e:
+                    fails.append(f"{label}: {e}")
+                    continue
+                mod = render_frame_beats(_model_cfg(pat, ppc, 32, 12))
+                d = _first_diff(sim, mod)
+                if d is not None:
+                    fails.append(f"{label}: first_diff@{d}")
+                else:
+                    print(f"  OK  {label} ({len(sim)} beats)")
+    return fails
+
+
+# ---- The image window size passed as sized values. IMAGE_OUT_W/H have no
+# declared width, so 16'd8 reaches the core as a 16-bit value and 4'd8 as a
+# 4-bit one; the window must come out the same as with plain integers.
+IMAGE_OUT_BITS_SIZED = (16, 4)
+
+
+def check_sized_image_params(tmp: Path) -> list[str]:
+    fails: list[str] = []
+    for ppc in (2, 4, 8):
+        for bits in IMAGE_OUT_BITS_SIZED:
+            vvp_bin = tmp / f"sized_ppc{ppc}_{bits}.vvp"
+            build(ppc, MODE_RGB, YUV_444, RAW_RGGB, RGB_ORDER_XILINX, 8,
+                  vvp_bin, extra={"IMAGE_OUT_BITS": bits})
+            hexf = tmp / f"sized_{ppc}_{bits}.hex"
+            run_capture(vvp_bin, PAT_IMAGE, 32, 12, hexf)
+            label = f"image window size as {bits}-bit values ppc={ppc}"
+            try:
+                sim = load_beats(hexf)
+            except ValueError as e:
+                fails.append(f"{label}: {e}")
+                continue
+            mod = render_frame_beats(_model_cfg(PAT_IMAGE, ppc, 32, 12))
+            d = _first_diff(sim, mod)
+            if d is not None:
+                fails.append(f"{label}: first_diff@{d}")
+            else:
+                print(f"  OK  {label} ({len(sim)} beats)")
+    return fails
+
+
 # ---- A later frame of a free-running stream. Every other check captures
 # the first frame after enable, which frame_init starts from reset, so the
 # state a frame leaves for the next one went unchecked: the per-line state
@@ -733,6 +801,16 @@ def main() -> int:
                 all_fails += check_counter_sizes(tmp)
             except RuntimeError as e:
                 all_fails.append(f"counter sizes: {e}")
+            try:
+                n += 4 * len(EARLY_STARTS)
+                all_fails += check_early_start(tmp)
+            except RuntimeError as e:
+                all_fails.append(f"early start: {e}")
+            try:
+                n += 3 * len(IMAGE_OUT_BITS_SIZED)
+                all_fails += check_sized_image_params(tmp)
+            except RuntimeError as e:
+                all_fails.append(f"sized image parameters: {e}")
             try:
                 n += 4
                 all_fails += check_frame_seams(tmp)

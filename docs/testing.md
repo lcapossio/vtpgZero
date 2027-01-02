@@ -216,7 +216,7 @@ host's `HG_STEP`/`VG_STEP` formula. Besides matching the model, every line
 the RTL and model share cannot pass: 0 at the first pixel, exactly 0xFFF at
 the last, never decreasing, and within one code of `x * 0xFFF / (n - 1)`.
 
-Two more groups cover edges the sweep's 32x12 first frame does not reach:
+More groups cover edges the sweep's 32x12 first frame does not reach:
 
 - **One beat per line** (width = PPC, PPC 1/2/4/8): every beat is both the
   first and the last of its line. The harness box is wider than these
@@ -228,6 +228,16 @@ Two more groups cover edges the sweep's 32x12 first frame does not reach:
   for three frames, every pattern except NOISE (whose LFSR runs on across
   frames) must repeat frame 1 exactly with the box off, which holds even if
   the RTL and the model share a bug.
+- **Small wrap-counter sizes** (colour bars, checker and grid at sizes 0 to
+  PPC+1, PPC 1/2/4/8): each lane gets the most wraps a beat can hold, at
+  both counter forms (add after the select, and add first at PPC=4).
+- **The first frame straight after reset** (`+start=0..4`, PPC 1/2/4/8, all
+  patterns): every other capture raises `cfg_enable` five clocks after
+  reset, when all the core registers from the configuration has settled.
+  Here the first frame starts as early as the core allows.
+- **The image window size passed sized** (`IMAGE_OUT_BITS` 16 and 4, PPC
+  2/4/8): `IMAGE_OUT_W/H` have no declared width, so the core must give the
+  same image when they arrive as `16'd8` or `4'd8` instead of integers.
 - **Oversized steps** (HGRAD, RAMP and VGRAD with steps of 2048 codes and
   just under 4096, PPC 1/4/8): the accumulator passes 0xFFF early in the
   line or frame and must hold there. Every pixel is checked against
